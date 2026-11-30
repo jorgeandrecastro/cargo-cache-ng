@@ -1,6 +1,6 @@
 [package]
 name = "cargo-cache-ng"
-version = "0.2.0"
+version = "0.3.0"
 authors = ["Matthias Krüger <matthias.krueger@famsik.de>"]
 description = "Manage the Cargo cache ($CARGO_HOME or ~/.cargo/), show sizes, and remove directories selectively"
 homepage = "https://github.com/jorgeandrecastro/cargo-cache-ng"
@@ -12,7 +12,7 @@ categories = ["command-line-utilities", "development-tools::cargo-plugins", "dev
 build = "src/build.rs"
 edition = "2024"
 resolver = "2"
-rust-version = "1.85"
+rust-version = "1.95"
 
 [features]
 default = ["cargo_metadata", "chrono", "clap", "dirs-next", "git2", "humansize", "rayon", "regex", "rustc_tools_util", "walkdir", "tar", "flate2", "vendored-libgit"]
