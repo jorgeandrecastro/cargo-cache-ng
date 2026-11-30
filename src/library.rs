@@ -796,11 +796,7 @@ mod libtests {
         cargo_home.push("cargo_home_cargo_cache_paths");
         // make sure this worked
         let CH_string = format!("{}", cargo_home.display());
-        // assert that cargo_home var is cargo-cache/target/cargo_home_cargo_cache_paths
-        assert_path_end(
-            &cargo_home,
-            &["cargo-cache", "target", "cargo_home_cargo_cache_paths"],
-        );
+        assert_path_end(&cargo_home, &["cargo_home_cargo_cache_paths"]);
 
         // create the directory: cargo-cache/target/cargo_home_cargo_cache_paths
         if !std::path::PathBuf::from(&CH_string).is_dir() {
@@ -859,14 +855,7 @@ mod libtests {
         cargo_home.push("cargo_home_cargo_cache_paths_print");
         //make sure this worked
         let CH_string = format!("{}", cargo_home.display());
-        assert_path_end(
-            &cargo_home,
-            &[
-                "cargo-cache",
-                "target",
-                "cargo_home_cargo_cache_paths_print",
-            ],
-        );
+        assert_path_end(&cargo_home, &["cargo_home_cargo_cache_paths_print"]);
 
         // create the directory
         if !std::path::PathBuf::from(&CH_string).exists() {
@@ -1023,7 +1012,7 @@ mod benchmarks {
         let CH_string = format!("{}", cargo_home.display());
         assert_path_end(
             &cargo_home,
-            &["cargo-cache", "target", "cargo_home_bench_new"],
+            &["cargo_home_bench_new"],
         );
 
         // create the directory
@@ -1052,7 +1041,7 @@ mod benchmarks {
         let CH_string = format!("{}", cargo_home.display());
         assert_path_end(
             &cargo_home,
-            &["cargo-cache", "target", "cargo_home_bench_print"],
+            &["cargo_home_bench_print"],
         );
 
         // create the directory

@@ -18,12 +18,18 @@ The program inspects the Cargo directory (`~/.cargo/` or `$CARGO_HOME`) and can 
 
 Updates are being applied progressively. Some parts inherited from the original project may still use older APIs or dependencies.
 
-## What's new in 0.2.0
+## What's planned for 0.3.0
 
-- Much faster scanning of large caches: registry sources, directory sizes and `trim` now walk the disk in parallel with a single `stat()` per file.
-- The registry source cache no longer re-walks its directory on every access.
-- `trim` rejects invalid `--limit` values (negative, `NaN`, empty, non-ASCII) instead of treating them as "delete everything".
-- No more panics when a file disappears while sizes are being computed.
+The following changes are in development; the package version is still 0.2.0.
+
+- `trim` calculates item sizes and timestamps in one scan, selects items deterministically, and removes selected items in parallel. Dry-run messages remain sequential.
+- `trim` uses the more recent of access and modification times when both are available. This can change which items are removed, particularly on `relatime` or `noatime` filesystems.
+- Registry discovery and per-registry summaries use fewer repeated operations, with deterministic registry ordering.
+- Version output is consistent across `cargo-cache -V`, `cargo cache -V`, `--version`, and the `version` subcommand.
+- Tests now accommodate current Cargo metadata files, changing registry directory names and dependency versions, and Clap 4 help output.
+
+Performance improvements depend on the cache and filesystem; they have not been benchmarked here.
+
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list.
 
@@ -148,6 +154,7 @@ cargo cache trim --limit 10G
 ```
 
 Operations that modify disk contents generally support `--dry-run`. Check the exact options of the installed version with `cargo cache --help`, then use a dry run before an important cleanup.
+For `trim`, item age is based on the most recent available access or modification time found within the item. On filesystems with stale access times, modification time can therefore affect the removal order.
 
 ## Example output
 
@@ -201,6 +208,8 @@ cargo fmt --check
 cargo clippy --all-targets
 cargo test
 ```
+
+Some integration tests download crates or access Git registries and need an Internet connection. The Cloudsmith registry test also requires Git. To skip tests marked as requiring Internet access, use `cargo test --features offline_tests`.
 
 ## Credits
 

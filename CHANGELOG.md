@@ -2,6 +2,27 @@
 
 # cargo-cache-ng (this fork)
 
+## Version 0.3.0 (unreleased)
+
+### Changed
+
+- `trim` scans each candidate once for size and timestamps, derives the total from those results, and uses the path as a tie-breaker when timestamps match.
+- `trim` removes selected items in parallel; dry runs remain sequential.
+- `trim` now selects the most recent available access or modification time for each item. This changes eviction order when modification time is newer, including on filesystems with stale access times.
+- Registry directories are discovered with fewer metadata requests and sorted deterministically. Per-registry summaries group subcaches by directory in a single pass per cache.
+- Registry index counts are calculated in the existing parallel scope; size and count comparison formatting shares common helpers.
+
+### Fixed
+
+- Use the new registry index count when choosing its singular or plural label, and restore spacing in unchanged Git repository counts.
+- Make all supported version invocations print the same executable name and package version.
+- Update help tests for Clap 4, remove assumptions about the checkout directory name, and run executable tests against the binary supplied by Cargo.
+- Recognize Cargo's `.global-cache` and `.package-cache-mutate` files in cache-layout tests without accepting unknown paths.
+- Use an isolated Cargo home and Git CLI for the Cloudsmith integration test; check registry results without assuming fixed cache sizes.
+- Update cache-size and unexpected-file tests to use actual resolved dependencies and registry directory names. Test fixtures use temporary directories instead of modifying the checked-out project.
+
+Performance gains have not been benchmarked and depend on the filesystem and cache contents.
+
 ## Version 0.2.0
 ```
 Performance:

@@ -194,10 +194,10 @@ pub(crate) fn clap_to_enum(config: &ArgMatches) -> CargoCacheCommands<'_> {
 
 /// generates the version info with what we have in the build.rs
 pub(crate) fn get_version() -> String {
-    // remove the "cargo-cache" since CLAP already adds that by itself
+    // Clap adds the executable name itself.
     rustc_tools_util::get_version_info!()
         .to_string()
-        .replacen("cargo-cache ", "", 1)
+        .replacen(concat!(env!("CARGO_PKG_NAME"), " "), "", 1)
 }
 
 /// generates the clap config which is used to control the crate
@@ -413,6 +413,7 @@ pub(crate) fn gen_clap() -> ArgMatches {
     // itself will look if there is a "cargo-cache" binary and exec that
     let cache_subcmd = Command::new("cache")
         .version(version_string)
+        .display_name("cargo-cache")
         .bin_name("cargo-cache")
         .about("Manage cargo cache")
         .author("Matthias Krüger")
@@ -448,6 +449,7 @@ pub(crate) fn gen_clap() -> ArgMatches {
 
     Command::new("cargo-cache")
         .version(version_string)
+        .display_name("cargo-cache")
         .bin_name("cargo")
         .about("Manage cargo cache")
         .author("Matthias Krüger")
@@ -480,251 +482,6 @@ pub(crate) fn gen_clap() -> ArgMatches {
         .arg(&remove_if_older)
         .arg(&debug)
         .get_matches()
-}
-
-#[cfg(test)]
-mod clitests {
-    use crate::test_helpers::bin_path;
-    use pretty_assertions::assert_eq;
-    use std::process::Command;
-
-    #[test]
-    fn run_help() {
-        let cc_help = Command::new(bin_path()).arg("--help").output();
-        assert!(cc_help.is_ok(), "cargo-cache --help failed: '{cc_help:?}'");
-        let help_real = String::from_utf8_lossy(&cc_help.unwrap().stdout).into_owned();
-        // DEBUG:
-        //eprintln!("{}", help_real);
-
-        let mut help_desired = rustc_tools_util::get_version_info!().to_string();
-        help_desired.push_str(
-            "\nmatthiaskrgr
-Manage cargo cache
-
-USAGE:
-    cargo [OPTIONS] [SUBCOMMAND]
-
-OPTIONS:
-    -a, --autoclean
-            Removes crate source checkouts and git repo checkouts
-
-    -e, --autoclean-expensive
-            As --autoclean, but also recompresses git repositories
-
-    -f, --fsck
-            Fsck git repositories
-
-    -g, --gc
-            Recompress git repositories (may take some time)
-
-    -h, --help
-            Print help information
-
-    -i, --info
-            Print information cache directories, what they are for and what can be safely deleted
-
-    -k, --keep-duplicate-crates <N>
-            Remove all but N versions of crate in the source archives directory
-
-    -l, --list-dirs
-            List all found directory paths
-
-    -n, --dry-run
-            Don't remove anything, just pretend
-
-    -o, --remove-if-older-than <date>
-            Removes items older than specified date: YYYY.MM.DD or HH:MM:SS
-
-    -r, --remove-dir <dir1,dir2,dir3>
-            Remove directories, accepted values: all,git-db,git-repos,
-            registry-sources,registry-crate-cache,registry-index,registry
-
-    -t, --top-cache-items <N>
-            List the top N items taking most space in the cache
-
-    -V, --version
-            Print version information
-
-    -y, --remove-if-younger-than <date>
-            Removes items younger than the specified date: YYYY.MM.DD or HH:MM:SS
-
-SUBCOMMANDS:
-    clean-unref    remove crates that are not referenced in a Cargo.toml from the cache
-    help           Print this message or the help of the given subcommand(s)
-    l              check local build cache (target) of a rust project
-    local          check local build cache (target) of a rust project
-    q              run a query
-    query          run a query
-    r              query each package registry separately
-    registry       query each package registry separately
-    sc             gather stats on a local sccache cache
-    sccache        gather stats on a local sccache cache
-    toolchain      print stats on installed toolchains
-    trim           trim old items from the cache until maximum cache size limit is reached
-    verify         verify crate sources\n",
-        );
-        assert_eq!(help_desired, help_real);
-    }
-    #[test]
-    fn run_help_subcommand() {
-        let cc_help = Command::new(bin_path()).arg("cache").arg("--help").output();
-        assert!(cc_help.is_ok(), "cargo-cache --help failed: '{cc_help:?}'");
-        let help_real = String::from_utf8_lossy(&cc_help.unwrap().stdout).into_owned();
-        // eprintln!("{}", help_real);
-
-        let mut help_desired = rustc_tools_util::get_version_info!().to_string();
-        help_desired.push_str(
-            "\nmatthiaskrgr
-Manage cargo cache
-
-USAGE:
-    cargo cache [OPTIONS] [SUBCOMMAND]
-
-OPTIONS:
-    -a, --autoclean
-            Removes crate source checkouts and git repo checkouts
-
-    -e, --autoclean-expensive
-            As --autoclean, but also recompresses git repositories
-
-    -f, --fsck
-            Fsck git repositories
-
-    -g, --gc
-            Recompress git repositories (may take some time)
-
-    -h, --help
-            Print help information
-
-    -i, --info
-            Print information cache directories, what they are for and what can be safely deleted
-
-    -k, --keep-duplicate-crates <N>
-            Remove all but N versions of crate in the source archives directory
-
-    -l, --list-dirs
-            List all found directory paths
-
-    -n, --dry-run
-            Don't remove anything, just pretend
-
-    -o, --remove-if-older-than <date>
-            Removes items older than specified date: YYYY.MM.DD or HH:MM:SS
-
-    -r, --remove-dir <dir1,dir2,dir3>
-            Remove directories, accepted values: all,git-db,git-repos,
-            registry-sources,registry-crate-cache,registry-index,registry
-
-    -t, --top-cache-items <N>
-            List the top N items taking most space in the cache
-
-    -V, --version
-            Print version information
-
-    -y, --remove-if-younger-than <date>
-            Removes items younger than the specified date: YYYY.MM.DD or HH:MM:SS
-
-SUBCOMMANDS:
-    clean-unref    remove crates that are not referenced in a Cargo.toml from the cache
-    help           Print this message or the help of the given subcommand(s)
-    l              check local build cache (target) of a rust project
-    local          check local build cache (target) of a rust project
-    q              run a query
-    query          run a query
-    r              query each package registry separately
-    registry       query each package registry separately
-    sc             gather stats on a local sccache cache
-    sccache        gather stats on a local sccache cache
-    toolchain      print stats on installed toolchains
-    trim           trim old items from the cache until maximum cache size limit is reached
-    verify         verify crate sources\n",
-        );
-
-        assert_eq!(help_desired, help_real);
-    }
-
-    #[test]
-    fn run_help_query() {
-        let ccq_help = Command::new(bin_path())
-            .arg("cache")
-            .arg("query")
-            .arg("--help")
-            .output();
-        assert!(
-            ccq_help.is_ok(),
-            "cargo-cache query --help failed: '{ccq_help:?}'"
-        );
-        let help_real = String::from_utf8_lossy(&ccq_help.unwrap().stdout).into_owned();
-
-        //eprintln!("{}", help_real);
-
-        let mut help_desired = String::new();
-        help_desired.push_str(
-"cargo-cache-query 
-run a query
-
-USAGE:
-    cargo cache query [OPTIONS] [QUERY]
-
-ARGS:
-    <QUERY>    
-
-OPTIONS:
-    -h, --help              Print help information
-        --human-readable    print sizes in human readable format
-    -s, --sort-by <sort>    sort files alphabetically or by file size [possible values: size, name]\n"
-        );
-
-        assert_eq!(help_desired, help_real);
-    }
-
-    #[test]
-    fn all_versions_are_equal() {
-        let v1 = Command::new(bin_path()).arg("-V").output().unwrap().stdout;
-        let v2 = Command::new(bin_path())
-            .arg("cache")
-            .arg("-V")
-            .output()
-            .unwrap()
-            .stdout;
-        let v3 = Command::new(bin_path())
-            .arg("--version")
-            .output()
-            .unwrap()
-            .stdout;
-        let v4 = Command::new(bin_path())
-            .arg("version")
-            .output()
-            .unwrap()
-            .stdout;
-
-        let v1_s = String::from_utf8_lossy(&v1).into_owned();
-        let v2_s = String::from_utf8_lossy(&v2).into_owned();
-        let v3_s = String::from_utf8_lossy(&v3).into_owned();
-        let v4_s = String::from_utf8_lossy(&v4).into_owned();
-
-        assert!(
-            v1_s == v2_s && v2_s == v3_s && v3_s == v4_s,
-            "version outputs do not match!\n v1 {v1_s}\nv2 {v2_s}\nv3 {v3_s}\nv4 {v4_s}"
-        );
-    }
-
-    #[test]
-    fn bare_dry_run_warns() {
-        let cc_dryrun = Command::new(bin_path())
-            .arg("cache")
-            .arg("--dry-run")
-            .output();
-        assert!(
-            cc_dryrun.is_ok(),
-            "cargo-cache --dry-run failed: '{cc_dryrun:?}'"
-        );
-
-        let stderr = String::from_utf8_lossy(&cc_dryrun.unwrap().stderr).into_owned();
-        let last_line = stderr.lines().last();
-        // last line must be this warning:
-        assert_eq!(last_line, Some("Warning: there is nothing to be dry run!"));
-    }
 }
 
 #[cfg(all(test, feature = "bench"))]

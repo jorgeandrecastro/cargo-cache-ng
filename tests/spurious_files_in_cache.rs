@@ -9,158 +9,84 @@
 
 #[path = "../src/test_helpers.rs"]
 mod test_helpers;
+#[path = "common/size_fixture.rs"]
+mod size_fixture;
 
-use std::fs::{create_dir_all, File};
-use std::path::*;
+use size_fixture::{assert_summary_line, entries, file_size};
 use std::process::Command;
-
-use crate::test_helpers::bin_path;
-
-use regex::Regex;
-use walkdir::WalkDir;
+use test_helpers::bin_path;
 
 #[test]
 #[cfg_attr(feature = "offline_tests", ignore)]
 fn spurious_files_in_cache_test() {
-    let cargo_v = Command::new("cargo").arg("--version").output().unwrap();
-    let version_output = String::from_utf8_lossy(&cargo_v.stdout).to_string();
+    let (_temp_dir, cargo_home, expected_sources) = size_fixture::setup();
+    let registry = cargo_home.join("registry");
+    let archives = registry.join("cache");
+    let mut registry_dirs = std::fs::read_dir(&archives).unwrap();
+    let registry_name = registry_dirs.next().unwrap().unwrap().file_name();
+    assert!(registry_dirs.next().is_none(), "expected one registry");
 
-    //https://github.com/rust-lang/cargo/pull/10553
-    let disallowed_versions = ["1.57", "1.60", "1.61", "1.62", "1.68", "1.69"];
-    if disallowed_versions
-        .iter()
-        .any(|version| version_output.contains(version))
-    {
-        return;
+    let archive_registry = archives.join(&registry_name);
+    let source_registry = registry.join("src").join(&registry_name);
+    let index_registry = registry.join("index").join(&registry_name);
+    assert!(source_registry.is_dir() && index_registry.is_dir());
+
+    for path in [
+        "file1.txt",
+        "file2",
+        "registry/file3.ogg",
+        "registry/cache/file4",
+        "registry/index/file5",
+        "registry/src/file6",
+    ] {
+        std::fs::write(cargo_home.join(path), b"ignored").unwrap();
+    }
+    std::fs::write(archive_registry.join("file7"), b"archive extra").unwrap();
+    std::fs::write(index_registry.join("file8"), b"index extra").unwrap();
+    std::fs::write(source_registry.join("file9"), b"source extra").unwrap();
+    std::fs::create_dir(archive_registry.join("foo_dir")).unwrap();
+
+    for dir in ["git", "git/checkouts", "git/db"] {
+        std::fs::create_dir_all(cargo_home.join(dir)).unwrap();
+        for file in [".DS_STORE", "unexpected"] {
+            std::fs::write(cargo_home.join(dir).join(file), b"ignored").unwrap();
+        }
     }
 
-    // move into the directory of our dummy crate
-    // set a fake CARGO_HOME and build the dummy crate there
-    let crate_path = PathBuf::from("tests/size_test/");
-    let fchp = "target/spurious_files_test"; // fake cargo_home path
-    let status = Command::new("cargo")
-        .arg("fetch")
-        .current_dir(crate_path)
-        .env("CARGO_HOME", "../../target/spurious_files_test")
-        .output();
-    // make sure the build succeeded
-    assert!(status.is_ok(), "fetch of dummy crate did not succeed");
+    let mut expected_archives: Vec<_> = expected_sources
+        .iter()
+        .map(|name| format!("{name}.crate"))
+        .collect();
+    expected_archives.extend(["file7".to_owned(), "foo_dir".to_owned()]);
+    expected_archives.sort();
+    assert_eq!(entries(&archives), expected_archives);
+
+    let output = Command::new(bin_path())
+        .env("CARGO_HOME", &cargo_home)
+        .output()
+        .expect("failed to run cargo-cache");
     assert!(
-        status.unwrap().status.success(),
-        "exit status of dummy crate fetch != 0"
+        output.status.success(),
+        "cargo-cache failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        PathBuf::from(&fchp).is_dir(),
-        "fake cargo home was not created!"
+    let output = String::from_utf8(output.stdout).unwrap();
+    let archive_size = file_size(&archive_registry);
+    let source_size = file_size(&source_registry);
+    let index_size = file_size(&index_registry);
+    assert_summary_line(&output, "Total:", archive_size + source_size + index_size);
+    assert_summary_line(&output, "Registry:", archive_size + source_size + index_size);
+    assert_summary_line(&output, "Registry index:", index_size);
+    assert_summary_line(
+        &output,
+        &format!("{} crate archives:", expected_archives.len()),
+        archive_size,
     );
-
-    /*
-        let wd = WalkDir::new("target/spurious_files_test/");
-        let files = wd.into_iter().collect::<Vec<_>>();
-         dbg!(files);
-    */
-
-    // add some files here and there
-    File::create("target/spurious_files_test/file1.txt").unwrap();
-    File::create("target/spurious_files_test/file2").unwrap();
-    File::create("target/spurious_files_test/registry/file3.ogg").unwrap();
-
-    File::create("target/spurious_files_test/registry/cache/file4").unwrap();
-    File::create("target/spurious_files_test/registry/index/file5").unwrap();
-    File::create("target/spurious_files_test/registry/src/file6").unwrap();
-
-    File::create(
-        "target/spurious_files_test/registry/cache/index.crates.io-6f17d22bba15001f/file7",
-    )
-    .unwrap();
-    File::create(
-        "target/spurious_files_test/registry/index/index.crates.io-6f17d22bba15001f/file8",
-    )
-    .unwrap();
-    File::create("target/spurious_files_test/registry/src/index.crates.io-6f17d22bba15001f/file9")
-        .unwrap();
-    create_dir_all(
-        "target/spurious_files_test/registry/cache/index.crates.io-6f17d22bba15001f/foo_dir",
-    )
-    .unwrap();
-
-    // git:
-    create_dir_all("target/spurious_files_test/git/checkouts").unwrap();
-    create_dir_all("target/spurious_files_test/git/db").unwrap();
-    // add some files where the cache might not expect them
-    File::create("target/spurious_files_test/git/.DS_STORE").unwrap();
-    File::create("target/spurious_files_test/git/foo").unwrap();
-    File::create("target/spurious_files_test/git/checkouts/.DS_STORE").unwrap();
-    File::create("target/spurious_files_test/git/checkouts/bar").unwrap();
-    File::create("target/spurious_files_test/git/db/.DS_STORE").unwrap();
-    File::create("target/spurious_files_test/git/db/bla").unwrap();
-
-    // make sure the size of the registry matches and we have 4 entries
-    let mut registry_pkg_cache_path = PathBuf::from(&fchp);
-    registry_pkg_cache_path.push("registry");
-    registry_pkg_cache_path.push("cache");
-    assert!(registry_pkg_cache_path.is_dir(), "no registry cache found");
-
-    let mut filenames = WalkDir::new(registry_pkg_cache_path)
-        .min_depth(2)
-        .into_iter()
-        .map(|dir| dir.unwrap().path().file_name().unwrap().to_owned())
-        .collect::<Vec<_>>();
-    filenames.sort();
-
-    // make sure the filenames all match
-    assert_eq!(filenames.len(), 6);
-
-    assert_eq!(
-        filenames,
-        [
-            "cc-1.0.18.crate",
-            "file7",   // new
-            "foo_dir", // new
-            "libc-0.2.42.crate",
-            "pkg-config-0.3.12.crate",
-            "unicode-xid-0.0.4.crate"
-        ]
+    assert_summary_line(
+        &output,
+        &format!("{} crate source checkouts:", expected_sources.len()),
+        source_size,
     );
-
-    // run it on the fake cargo cache dir
-    let cargo_cache = Command::new(bin_path()).env("CARGO_HOME", fchp).output();
-    assert!(cargo_cache.is_ok(), "cargo cache failed to run");
-    let cmd_out = &cargo_cache.unwrap();
-    let cc_output = String::from_utf8_lossy(&cmd_out.stdout).into_owned();
-    // we need to get the actual path to fake cargo home dir and make it an absolute path
-    let mut desired_output = String::from("Cargo cache .*spurious_files_test.*:\n\n");
-
-    /*
-        Cargo cache '...cargo-cache/target/fake_cargo_home/':
-
-    Total:                               69.94 MB
-      0 installed binaries:                  0  B
-      Registry:                          69.94 MB
-        Registry index:                  67.50 MB
-        6 crate archives:               407.74 kB
-        4 crate source checkouts:         2.04 MB
-      Git db:                                0  B
-        0 bare git repos:                    0  B
-        0 git repo checkouts:                0  B
-        */
-
-    desired_output.push_str(
-        "Total:                    .* MB
-  0 installed binaries:        .*  B
-  Registry:                    .* MB
-    Registry index:            .* kB
-   .. crate archives:          .* kB
-   .. crate source checkouts:  .* MB
-  Git db:                            0  B
-    0 bare git repos:                0  B
-    0 git repo checkouts:            0  B",
-    );
-
-    let regex = Regex::new(&desired_output);
-
-    assert!(
-        regex.unwrap().is_match(&cc_output),
-        "regex: {desired_output:?}, cc_output: {cc_output}"
-    );
+    assert_summary_line(&output, "0 bare git repos:", 0);
+    assert_summary_line(&output, "0 git repo checkouts:", 0);
 }

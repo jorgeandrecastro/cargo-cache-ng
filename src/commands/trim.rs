@@ -24,30 +24,34 @@ use rayon::prelude::*;
 use walkdir::WalkDir;
 
 /// walks an item (file or directory) ONCE and returns
-/// (most recent access time of everything inside it, total size of its files).
+/// (most recent access/modification time of everything inside it, total size of its files).
 /// the metadata is taken from the walkdir entries, so there is no second stat() per file,
 /// and it never panics on unreadable entries or filesystems without atime support.
+///
+/// we take the newest of atime and mtime: on `relatime`/`noatime` mounts the atime can be stale,
+/// the mtime then keeps a freshly extracted item from looking old.
 fn scan_item(path: &Path) -> (SystemTime, u64) {
     let mut latest = SystemTime::UNIX_EPOCH;
     let mut size = 0_u64;
 
     // WalkDir on a plain file yields just that file, so files and directories share this path
     for entry in WalkDir::new(path).into_iter().filter_map(Result::ok) {
-        if let Ok(md) = entry.metadata() {
-            // fall back to the modification time if atime is not available
-            if let Ok(time) = md.accessed().or_else(|_| md.modified()) {
-                latest = latest.max(time);
-            }
-            if md.is_file() {
-                size += md.len();
-            }
+        let Ok(md) = entry.metadata() else {
+            continue;
+        };
+        for time in [md.accessed(), md.modified()].into_iter().flatten() {
+            latest = latest.max(time);
+        }
+        if md.is_file() {
+            size += md.len();
         }
     }
     (latest, size)
 }
 
 /// all cache items with their size, sorted by last access (youngest first).
-/// the (expensive) disk scan of every item runs in parallel.
+/// the (expensive) disk scan of every item runs in parallel, and happens exactly once:
+/// callers derive the total size from the returned sizes instead of walking the disk again.
 fn gather_all_cache_items_with_size<'a>(
     git_checkouts_cache: &'a mut git_checkouts::GitCheckoutCache,
     bare_repos_cache: &'a mut git_bare_repos::GitRepoCache,
@@ -70,7 +74,8 @@ fn gather_all_cache_items_with_size<'a>(
         .collect();
 
     // youngest access first: [2020, 2019, 2018, ....]
-    scanned.sort_by(|a, b| b.1.cmp(&a.1));
+    // the path is a tie-breaker, which makes the order (and the tests) deterministic
+    scanned.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
 
     scanned
         .into_iter()
@@ -147,18 +152,8 @@ pub(crate) fn trim_cache(
     // the cache should not exceed this limit
     let size_limit = parse_size_limit_to_bytes(unparsed_size_limit)?;
 
-    // fast path:
-    // if the cache already fits in the limit, we know we won't have to delete anything
-    let total_cache_size: u64 = git_checkouts_cache.total_size()
-        + bare_repos_cache.total_size()
-        + registry_pkg_cache.total_size()
-        + registry_sources_cache.total_size();
-
-    if size_limit >= total_cache_size {
-        return Ok(());
-    }
-
-    // get all the items of the cache with their sizes, youngest access first
+    // ONE parallel scan: we need every item's access time to sort anyway,
+    // so the total size comes for free (the old fast path walked the whole disk a second time).
     let all_cache_items = gather_all_cache_items_with_size(
         git_checkouts_cache,
         bare_repos_cache,
@@ -166,17 +161,31 @@ pub(crate) fn trim_cache(
         registry_sources_cache,
     );
 
-    let mut cache_size: u64 = 0;
-    let mut removed_size: u64 = 0;
-    let mut removed_item_count: usize = 0;
+    let total_cache_size: u64 = all_cache_items.iter().map(|&(_, size)| size).sum();
+
+    // nothing to do: the cache already fits in the limit
+    if size_limit >= total_cache_size {
+        return Ok(());
+    }
 
     // walk from youngest to oldest: keep items until the size limit is reached,
     // everything after that point (the older items) gets removed
+    let mut cumulative_size: u64 = 0;
+    let mut removed_size: u64 = 0;
+    let mut to_remove: Vec<&PathBuf> = Vec::new();
+
     for &(path, item_size) in &all_cache_items {
-        cache_size += item_size;
-        if cache_size > size_limit {
+        cumulative_size += item_size;
+        if cumulative_size > size_limit {
             removed_size += item_size;
-            removed_item_count += 1;
+            to_remove.push(path);
+        }
+    }
+    let removed_item_count = to_remove.len();
+
+    if dry_run {
+        // sequential: keeps the dry-run messages in a stable, readable order
+        for &path in &to_remove {
             remove_file(
                 path,
                 dry_run,
@@ -185,6 +194,28 @@ pub(crate) fn trim_cache(
                 &DryRunMessage::Default,
                 None,
             );
+        }
+    } else {
+        // items are independent paths, so they can be deleted in parallel.
+        // each worker uses its own flag, merged afterwards (the &mut bool can't be shared).
+        let any_changed = to_remove
+            .par_iter()
+            .map(|&path| {
+                let mut changed = false;
+                remove_file(
+                    path,
+                    false,
+                    &mut changed,
+                    None,
+                    &DryRunMessage::Default,
+                    None,
+                );
+                changed
+            })
+            .reduce(|| false, |a, b| a || b);
+
+        if any_changed {
+            *size_changed = true;
         }
     }
 

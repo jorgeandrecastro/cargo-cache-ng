@@ -14,46 +14,30 @@ use rayon::iter::*;
 use walkdir::WalkDir;
 
 #[allow(dead_code)] // only used in tests
-#[allow(clippy::branches_sharing_code)]
 pub(crate) fn bin_path() -> String {
-    let target_dir = cargo_metadata::MetadataCommand::new()
-        .exec()
-        .unwrap()
-        .target_directory;
-
-    // check if we have a release or debug binary to run tests with
-    // we need to take into account that linux and windows have different paths to the executable
-    let path_release = if cfg!(windows) {
-        let mut td = target_dir.clone();
-        td.push("release");
-        td.push("cargo-cache.exe");
-        td
-    } else {
-        let mut td = target_dir.clone();
-        td.push("release");
-        td.push("cargo-cache");
-        td
-    };
-
-    let path_debug = if cfg!(windows) {
-        let mut td = target_dir;
-        td.push("debug");
-        td.push("cargo-cache.exe");
-        td
-    } else {
-        let mut td = target_dir;
-        td.push("debug");
-        td.push("cargo-cache");
-        td
-    };
-
-    if path_release.is_file() {
-        path_release.into_string()
-    } else if path_debug.is_file() {
-        path_debug.into_string()
-    } else {
-        panic!("No cargo-cache executable found!");
+    if let Some(path) = option_env!("CARGO_BIN_EXE_cargo-cache") {
+        return path.to_owned();
     }
+
+    let test_exe = std::env::current_exe().expect("Could not locate the test executable");
+    let profile_dir = test_exe
+        .ancestors()
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name == "deps" || name == "build")
+        })
+        .and_then(Path::parent)
+        .expect("Could not locate the test profile directory");
+    let binary = profile_dir.join(format!("cargo-cache{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        binary.is_file(),
+        "Cargo executable not found at {}. Run `cargo build` with the same profile first.",
+        binary.display()
+    );
+    binary
+        .into_os_string()
+        .into_string()
+        .expect("Binary path is not UTF-8")
 }
 
 #[allow(dead_code)] // only used in tests

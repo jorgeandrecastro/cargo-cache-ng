@@ -65,13 +65,13 @@ pub(crate) trait RegistrySuperCache {
     /// returns a list of subcaches, (items that impl `RegistrySubCache` trait)
     fn caches(&mut self) -> &mut Vec<Self::SubCache>;
 
-    /// total size of the cache
+    /// list of files of all subcaches
     fn files(&mut self) -> Vec<PathBuf>;
 
-    /// list of files of the cache, sorted
+    /// list of files of all subcaches, sorted
     fn files_sorted(&mut self) -> Vec<PathBuf>;
 
-    /// number of files in total
+    /// total size of all subcaches
     fn total_size(&mut self) -> u64;
 
     /// number of subcaches the supercache holds
@@ -143,21 +143,33 @@ pub(crate) fn get_cache_name(path: &Path) -> String {
     last.rsplit_once('-').map_or("", |(name, _hash)| name).to_string()
 }
 
-/// lists the registry directories (`github.com-1ecc6299db9ec823`, ...) found in `path`.
+/// lists the registry directories (`github.com-1ecc6299db9ec823`, ...) found in `path`,
+/// sorted so that the output is deterministic.
 /// returns an empty list if `path` does not exist or cannot be read.
+///
+/// the cheap name check runs first, and `DirEntry::file_type()` avoids a `stat()` per entry
+/// on most platforms. Only symlinks need the extra `stat()` (to follow them).
 pub(crate) fn registry_dirs(path: &Path) -> Vec<PathBuf> {
-    fs::read_dir(path)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|p| {
-                    p.is_dir()
-                        && p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|n| n.contains('-'))
-                })
-                .collect()
+    let Ok(entries) = fs::read_dir(path) else {
+        return Vec::new();
+    };
+
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.contains('-'))
         })
-        .unwrap_or_default()
+        .filter(|entry| match entry.file_type() {
+            Ok(ft) if ft.is_dir() => true,
+            Ok(ft) if ft.is_symlink() => entry.path().is_dir(),
+            _ => false,
+        })
+        .map(|entry| entry.path())
+        .collect();
+
+    dirs.sort_unstable();
+    dirs
 }

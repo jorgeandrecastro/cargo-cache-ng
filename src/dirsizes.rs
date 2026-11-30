@@ -7,10 +7,13 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
-/// This file provides the `DirSize` struct which holds information on the sizes and the number of files of the cargo cache.
-/// When constructing the struct, the caches from the cache modules are used.
-/// The new() method does parallel processing to a bit of time
+//! This file provides the `DirSize` struct which holds information on the sizes and the number of files of the cargo cache.
+//! When constructing the struct, the caches from the cache modules are used.
+//! The new() method queries all caches in parallel to save time.
+
+use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 use crate::cache::caches::Cache;
 use crate::cache::caches::RegistrySubCache;
@@ -62,7 +65,6 @@ pub(crate) struct DirSizes<'a> {
 
 impl<'a> DirSizes<'a> {
     /// create a new `DirSize` object by querying the caches for their data, done in parallel
-
     pub(crate) fn new(
         bin_cache: &mut bin::BinaryCache,
         checkouts_cache: &mut git_checkouts::GitCheckoutCache,
@@ -73,6 +75,7 @@ impl<'a> DirSizes<'a> {
         ccd: &'a CargoCachePaths,
     ) -> Self {
         let mut reg_index_size: Option<u64> = None;
+        let mut reg_index_num: Option<u64> = None;
         let mut bin_dir_size: Option<u64> = None;
         let mut numb_bins: Option<usize> = None;
         let mut total_git_repos_bare_size: Option<u64> = None;
@@ -85,8 +88,11 @@ impl<'a> DirSizes<'a> {
         let mut numb_reg_src_checkouts: Option<usize> = None;
 
         rayon::scope(|s| {
-            // spawn one thread per cache
-            s.spawn(|_| reg_index_size = Some(registry_index_caches.total_size()));
+            // spawn one task per cache
+            s.spawn(|_| {
+                reg_index_size = Some(registry_index_caches.total_size());
+                reg_index_num = Some(registry_index_caches.number_of_subcaches() as u64);
+            });
 
             s.spawn(|_| {
                 bin_dir_size = Some(bin_cache.total_size());
@@ -115,29 +121,34 @@ impl<'a> DirSizes<'a> {
         });
 
         let root_path = &ccd.cargo_home;
-        let total_reg_size =
-            total_reg_cache_size.unwrap() + total_reg_src_size.unwrap() + reg_index_size.unwrap();
-        let total_git_db_size = total_git_repos_bare_size.unwrap() + total_git_chk_size.unwrap();
 
+        let total_reg_cache_size = total_reg_cache_size.unwrap();
+        let total_reg_src_size = total_reg_src_size.unwrap();
+        let reg_index_size = reg_index_size.unwrap();
+        let total_git_repos_bare_size = total_git_repos_bare_size.unwrap();
+        let total_git_chk_size = total_git_chk_size.unwrap();
         let total_bin_size = bin_dir_size.unwrap();
 
+        let total_reg_size = total_reg_cache_size + total_reg_src_size + reg_index_size;
+        let total_git_db_size = total_git_repos_bare_size + total_git_chk_size;
         let total_size = total_reg_size + total_git_db_size + total_bin_size;
+
         Self {
             total_size,                    // total size of cargo root dir
             numb_bins: numb_bins.unwrap(), // number of binaries found
             total_bin_size,                // total size of binaries found
             total_reg_size,                // registry size
             total_git_db_size,             // size of bare repos and checkouts combined
-            total_git_repos_bare_size: total_git_repos_bare_size.unwrap(), // git db size
+            total_git_repos_bare_size,     // git db size
             numb_git_repos_bare_repos: numb_git_repos_bare_repos.unwrap(), // number of cloned repos
             numb_git_checkouts: numb_git_checkouts.unwrap(), // number of checked out repos
-            total_git_chk_size: total_git_chk_size.unwrap(), // git checkout size
-            total_reg_cache_size: total_reg_cache_size.unwrap(), // registry cache size
-            total_reg_src_size: total_reg_src_size.unwrap(), // registry sources size
-            total_reg_index_size: reg_index_size.unwrap(), // registry index size
-            total_reg_index_num: registry_index_caches.number_of_subcaches() as u64, // number  of indices //@TODO parallelize like the rest
+            total_git_chk_size,            // git checkout size
+            total_reg_cache_size,          // registry cache size
+            total_reg_src_size,            // registry sources size
+            total_reg_index_size: reg_index_size, // registry index size
+            total_reg_index_num: reg_index_num.unwrap(), // number of indices
             numb_reg_cache_entries: total_reg_cache_entries.unwrap(), // number of source archives
-            numb_reg_src_checkouts: numb_reg_src_checkouts.unwrap(),  // number of source checkouts
+            numb_reg_src_checkouts: numb_reg_src_checkouts.unwrap(), // number of source checkouts
             root_path,
         }
     }
@@ -189,6 +200,74 @@ impl<'a> DirSizes<'a> {
     }
     pub(crate) fn root_path(&self) -> &'a std::path::PathBuf {
         self.root_path
+    }
+}
+
+/// "old => new" if the sizes differ, just the size otherwise
+fn diff_size(old: u64, new: u64) -> String {
+    if old == new {
+        new.format_size(DECIMAL)
+    } else {
+        format!(
+            "{} => {}",
+            old.format_size(DECIMAL),
+            new.format_size(DECIMAL)
+        )
+    }
+}
+
+/// "N label: " or "old => new label: " if the counts differ
+fn diff_count(old: usize, new: usize, label: &str) -> String {
+    if old == new {
+        format!("{new} {label}: ")
+    } else {
+        format!("{old} => {new} {label}: ")
+    }
+}
+
+/// label of the registry index line (singular if there is only one index)
+fn registry_index_label(count: u64) -> String {
+    if count == 1 {
+        String::from("Registry index: ")
+    } else {
+        format!("{count} registry indices: ")
+    }
+}
+
+/// name of the last path component (the registry folder), used to match
+/// the same registry across the index, pkg and source caches
+fn dir_key(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// everything we know about one registry while grouping it across caches
+#[derive(Default)]
+struct RegistryEntry {
+    name: Option<String>,
+    total: u64,
+    lines: Vec<TableLine>,
+}
+
+/// adds all subcaches of one kind to the per-registry map.
+/// each cache is asked for its size exactly once.
+fn add_subcaches<C: RegistrySubCache>(
+    map: &mut BTreeMap<String, RegistryEntry>,
+    caches: &mut [C],
+    label: impl Fn(&mut C) -> String,
+) {
+    for cache in caches.iter_mut() {
+        let size = cache.total_size();
+        let label = label(cache);
+        let entry = map.entry(dir_key(cache.path())).or_default();
+        entry
+            .lines
+            .push(TableLine::new(2, &label, &size.format_size(DECIMAL)));
+        entry.total += size;
+        if entry.name.is_none() {
+            entry.name = Some(cache.name().to_owned());
+        }
     }
 }
 
@@ -247,12 +326,11 @@ impl<'a> DirSizes<'a> {
             &self.total_reg_size().format_size(DECIMAL),
         );
 
-        let left = if let 1 = self.total_reg_index_num {
-            String::from("Registry index: ")
-        } else {
-            format!("{} registry indices: ", &self.total_reg_index_num())
-        };
-        let tl2 = TableLine::new(2, &left, &self.total_reg_index_size().format_size(DECIMAL));
+        let tl2 = TableLine::new(
+            2,
+            &registry_index_label(self.total_reg_index_num()),
+            &self.total_reg_index_size().format_size(DECIMAL),
+        );
 
         let tl3 = TableLine::new(
             2,
@@ -269,56 +347,17 @@ impl<'a> DirSizes<'a> {
         vec![tl1, tl2, tl3, tl4]
     }
 
-    /// returns more detailed summary about each registry
+    /// returns more detailed summary about each registry.
+    ///
+    /// the same registry is matched across the three caches by its folder name.
+    /// one pass over each cache, grouped in a sorted map: O(n log n) instead of the former
+    /// O(registries x caches) with a `String` allocation per comparison.
     fn registries_seperate(
         &self,
         index_caches: &mut registry_index::RegistryIndicesCache,
         registry_sources: &mut registry_sources::RegistrySourceCaches,
         pkg_caches: &mut registry_pkg_cache::RegistryPkgCaches,
     ) -> Vec<TableLine> {
-        let mut v: Vec<TableLine> = vec![];
-
-        // we need to match the separate registries together somehow
-        // do this by folder names
-        let mut registries: Vec<String> = vec![];
-        index_caches.caches().iter().for_each(|registry| {
-            registries.push(
-                registry
-                    .path()
-                    .file_name()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-            );
-        });
-
-        pkg_caches.caches().iter().for_each(|registry| {
-            registries.push(
-                registry
-                    .path()
-                    .file_name()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-            );
-        });
-
-        registry_sources.caches().iter().for_each(|registry| {
-            registries.push(
-                registry
-                    .path()
-                    .file_name()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-            );
-        });
-        // we now collected all the folder names of the registries and can match a single registry across multiple
-        // caches by this
-
         /*
           Registry:                         1.52 GB
             5 registry indices:           250.20 MB
@@ -326,70 +365,29 @@ impl<'a> DirSizes<'a> {
             901 crate source checkouts:   460.77 MB
         */
 
-        registries.sort();
-        registries.dedup();
+        // BTreeMap = sorted by registry folder name and deduplicated
+        let mut registries: BTreeMap<String, RegistryEntry> = BTreeMap::new();
 
-        for registry in &registries {
-            let mut total_size = 0;
+        // order matters: index lines, then archives, then sources, as before
+        add_subcaches(&mut registries, index_caches.caches(), |_| {
+            String::from("Registry index:")
+        });
+        add_subcaches(&mut registries, pkg_caches.caches(), |c| {
+            format!("{} crate archives: ", c.number_of_files())
+        });
+        add_subcaches(&mut registries, registry_sources.caches(), |c| {
+            format!("{} crate source checkouts: ", c.number_of_items())
+        });
 
-            let mut temp_vec: Vec<TableLine> = Vec::new();
-            let mut registry_name: Option<String> = None;
-
-            for index in index_caches.caches().iter_mut().filter(|r| {
-                &r.path().file_name().unwrap().to_str().unwrap().to_string() == registry
-            }) {
-                temp_vec.push(TableLine::new(
-                    2,
-                    &String::from("Registry index:"),
-                    &index.total_size().format_size(DECIMAL),
-                ));
-                total_size += index.total_size();
-                if registry_name.is_none() {
-                    registry_name = Some(index.name().into());
-                }
-            }
-
-            for pkg_cache in pkg_caches.caches().iter_mut().filter(|p| {
-                &p.path().file_name().unwrap().to_str().unwrap().to_string() == registry
-            }) {
-                temp_vec.push(TableLine::new(
-                    2,
-                    &format!("{} crate archives: ", pkg_cache.number_of_files()),
-                    &pkg_cache.total_size().format_size(DECIMAL),
-                ));
-                total_size += pkg_cache.total_size();
-                if registry_name.is_none() {
-                    registry_name = Some(pkg_cache.name().into());
-                }
-            }
-
-            for registry_source in registry_sources.caches().iter_mut().filter(|s| {
-                &s.path().file_name().unwrap().to_str().unwrap().to_string() == registry
-            }) {
-                temp_vec.push(TableLine::new(
-                    2,
-                    &format!(
-                        "{} crate source checkouts: ",
-                        registry_source.number_of_items()
-                    ),
-                    &registry_source.total_size().format_size(DECIMAL),
-                ));
-                total_size += registry_source.total_size();
-                if registry_name.is_none() {
-                    registry_name = Some(registry_source.name().into());
-                }
-            }
-
-            let header_line = TableLine::new(
+        let mut v: Vec<TableLine> = Vec::new();
+        for (_dir, entry) in registries {
+            v.push(TableLine::new(
                 1,
-                &format!("Registry: {}", registry_name.unwrap_or_default()),
-                &total_size.format_size(DECIMAL),
-            );
-
-            v.push(header_line);
-            v.extend(temp_vec);
+                &format!("Registry: {}", entry.name.unwrap_or_default()),
+                &entry.total.format_size(DECIMAL),
+            ));
+            v.extend(entry.lines);
         }
-
         v
     } // registries separate
 
@@ -404,172 +402,8 @@ impl<'a> DirSizes<'a> {
         registry_index_caches: &mut registry_index::RegistryIndicesCache,
         registry_sources_caches: &mut registry_sources::RegistrySourceCaches,
     ) {
-        // Total:           x Mb => y MB
-        fn cmp_total(old: &DirSizes<'_>, new: &DirSizes<'_>) -> Vec<TableLine> {
-            vec![
-                TableLine::new(
-                    0,
-                    &format!("Cargo cache '{}':\n\n", &old.root_path().display()),
-                    &String::new(),
-                ),
-                TableLine::new(
-                    0,
-                    &"Total: ".to_string(),
-                    &if old.total_size() == new.total_size() {
-                        old.total_size().format_size(DECIMAL)
-                    } else {
-                        format!(
-                            "{} => {}",
-                            &old.total_size().format_size(DECIMAL),
-                            &new.total_size().format_size(DECIMAL),
-                        )
-                    },
-                ),
-            ]
-        }
-        // binars are not  supposed to change, we can use the ::bins  function here
-
-        fn git(old: &DirSizes<'_>, new: &DirSizes<'_>) -> Vec<TableLine> {
-            vec![
-                TableLine::new(
-                    1,
-                    &"Git db: ".to_string(),
-                    &if old.total_git_db_size() == new.total_git_db_size() {
-                        new.total_git_db_size().format_size(DECIMAL)
-                    } else {
-                        format!(
-                            "{} => {}",
-                            &old.total_git_db_size().format_size(DECIMAL),
-                            &new.total_git_db_size().format_size(DECIMAL)
-                        )
-                    },
-                ),
-                TableLine::new(
-                    2,
-                    &if old.numb_git_repos_bare_repos() == new.numb_git_repos_bare_repos() {
-                        format!("{} bare git repos:", new.numb_git_repos_bare_repos())
-                    } else {
-                        format!(
-                            "{} => {} bare git repos: ",
-                            &old.numb_git_repos_bare_repos(),
-                            &new.numb_git_repos_bare_repos()
-                        )
-                    },
-                    &if old.total_git_repos_bare_size() == new.total_git_repos_bare_size() {
-                        new.total_git_repos_bare_size().format_size(DECIMAL)
-                    } else {
-                        format!(
-                            "{} => {}",
-                            &old.total_git_repos_bare_size().format_size(DECIMAL),
-                            &new.total_git_repos_bare_size().format_size(DECIMAL)
-                        )
-                    },
-                ),
-                TableLine::new(
-                    2,
-                    &if old.numb_git_checkouts() == new.numb_git_checkouts() {
-                        format!("{} git repo checkouts: ", new.numb_git_checkouts())
-                    } else {
-                        format!(
-                            "{} => {} git repo checkouts: ",
-                            &old.numb_git_checkouts(),
-                            &new.numb_git_checkouts()
-                        )
-                    },
-                    &if old.total_git_chk_size() == new.total_git_chk_size() {
-                        new.total_git_chk_size().format_size(DECIMAL)
-                    } else {
-                        format!(
-                            "{} => {}",
-                            &old.total_git_chk_size().format_size(DECIMAL),
-                            &new.total_git_chk_size().format_size(DECIMAL)
-                        )
-                    },
-                ),
-            ]
-        }
-
-        fn regs(old: &DirSizes<'_>, new: &DirSizes<'_>) -> Vec<TableLine> {
-            let tl1 = TableLine::new(
-                1,
-                &"Registry: ".to_string(),
-                &if old.total_reg_size() == new.total_reg_size() {
-                    new.total_reg_size().format_size(DECIMAL)
-                } else {
-                    format!(
-                        "{} => {}",
-                        &old.total_reg_size().format_size(DECIMAL),
-                        &new.total_reg_size().format_size(DECIMAL)
-                    )
-                },
-            );
-
-            let tl2 = TableLine::new(
-                2,
-                &if let 1 = &old.total_reg_index_num {
-                    String::from("Registry index: ")
-                } else {
-                    format!("{} registry indices: ", &old.total_reg_index_num())
-                },
-                &if old.total_reg_index_size() == new.total_reg_index_size() {
-                    old.total_reg_index_size().format_size(DECIMAL)
-                } else {
-                    format!(
-                        "{} => {}",
-                        &old.total_reg_index_size().format_size(DECIMAL),
-                        &new.total_reg_index_size().format_size(DECIMAL)
-                    )
-                },
-            );
-
-            let tl3 = TableLine::new(
-                2,
-                &if old.numb_reg_cache_entries() == new.numb_reg_cache_entries() {
-                    format!("{} crate archives: ", new.numb_reg_cache_entries())
-                } else {
-                    format!(
-                        "{} => {} crate archives: ",
-                        &old.numb_reg_cache_entries(),
-                        &new.numb_reg_cache_entries()
-                    )
-                },
-                &if old.total_reg_cache_size() == new.total_reg_cache_size() {
-                    new.total_reg_cache_size().format_size(DECIMAL)
-                } else {
-                    format!(
-                        "{} => {}",
-                        &old.total_reg_cache_size().format_size(DECIMAL),
-                        &new.total_reg_cache_size().format_size(DECIMAL),
-                    )
-                },
-            );
-
-            let tl4 = TableLine::new(
-                2,
-                &if old.numb_reg_src_checkouts() == new.numb_reg_src_checkouts() {
-                    format!("{} crate source checkouts: ", new.numb_reg_src_checkouts())
-                } else {
-                    format!(
-                        "{} => {} crate source checkouts: ",
-                        &old.numb_reg_src_checkouts(),
-                        &new.numb_reg_src_checkouts()
-                    )
-                },
-                &if old.total_reg_src_size() == new.total_reg_src_size() {
-                    old.total_reg_src_size().format_size(DECIMAL)
-                } else {
-                    format!(
-                        "{} => {}",
-                        &old.total_reg_src_size().format_size(DECIMAL),
-                        &new.total_reg_src_size().format_size(DECIMAL),
-                    )
-                },
-            );
-
-            vec![tl1, tl2, tl3, tl4]
-        } // fn regs()
-
         // and requery it to let it do its thing
+        // (the caches must have been invalidated by whoever modified the disk)
         let cache_sizes_new = DirSizes::new(
             bin_cache,
             checkouts_cache,
@@ -582,9 +416,10 @@ impl<'a> DirSizes<'a> {
 
         let mut v = Vec::new();
         v.extend(cmp_total(cache_sizes_old, &cache_sizes_new));
+        // binaries are not supposed to change, we can use the ::bin function here
         v.extend(cache_sizes_new.bin());
-        v.extend(regs(cache_sizes_old, &cache_sizes_new));
-        v.extend(git(cache_sizes_old, &cache_sizes_new));
+        v.extend(cmp_regs(cache_sizes_old, &cache_sizes_new));
+        v.extend(cmp_git(cache_sizes_old, &cache_sizes_new));
 
         let mut summary = two_row_table(3, v, false);
 
@@ -607,6 +442,89 @@ impl<'a> DirSizes<'a> {
     }
 } // print_size_difference()
 
+// Total:           x Mb => y MB
+fn cmp_total(old: &DirSizes<'_>, new: &DirSizes<'_>) -> Vec<TableLine> {
+    vec![
+        TableLine::new(
+            0,
+            &format!("Cargo cache '{}':\n\n", &old.root_path().display()),
+            &String::new(),
+        ),
+        TableLine::new(
+            0,
+            &"Total: ".to_string(),
+            &diff_size(old.total_size(), new.total_size()),
+        ),
+    ]
+}
+
+fn cmp_git(old: &DirSizes<'_>, new: &DirSizes<'_>) -> Vec<TableLine> {
+    vec![
+        TableLine::new(
+            1,
+            &"Git db: ".to_string(),
+            &diff_size(old.total_git_db_size(), new.total_git_db_size()),
+        ),
+        TableLine::new(
+            2,
+            &diff_count(
+                old.numb_git_repos_bare_repos(),
+                new.numb_git_repos_bare_repos(),
+                "bare git repos",
+            ),
+            &diff_size(
+                old.total_git_repos_bare_size(),
+                new.total_git_repos_bare_size(),
+            ),
+        ),
+        TableLine::new(
+            2,
+            &diff_count(
+                old.numb_git_checkouts(),
+                new.numb_git_checkouts(),
+                "git repo checkouts",
+            ),
+            &diff_size(old.total_git_chk_size(), new.total_git_chk_size()),
+        ),
+    ]
+}
+
+fn cmp_regs(old: &DirSizes<'_>, new: &DirSizes<'_>) -> Vec<TableLine> {
+    let tl1 = TableLine::new(
+        1,
+        &"Registry: ".to_string(),
+        &diff_size(old.total_reg_size(), new.total_reg_size()),
+    );
+
+    let tl2 = TableLine::new(
+        2,
+        &registry_index_label(new.total_reg_index_num()),
+        &diff_size(old.total_reg_index_size(), new.total_reg_index_size()),
+    );
+
+    let tl3 = TableLine::new(
+        2,
+        &diff_count(
+            old.numb_reg_cache_entries(),
+            new.numb_reg_cache_entries(),
+            "crate archives",
+        ),
+        &diff_size(old.total_reg_cache_size(), new.total_reg_cache_size()),
+    );
+
+    let tl4 = TableLine::new(
+        2,
+        &diff_count(
+            old.numb_reg_src_checkouts(),
+            new.numb_reg_src_checkouts(),
+            "crate source checkouts",
+        ),
+        &diff_size(old.total_reg_src_size(), new.total_reg_src_size()),
+    );
+
+    vec![tl1, tl2, tl3, tl4]
+}
+
 impl<'a> fmt::Display for DirSizes<'a> {
     /// returns the default summary of cargo-cache (cmd: "cargo cache")
     fn fmt(&self, f: &'_ mut fmt::Formatter<'_>) -> fmt::Result {
@@ -618,8 +536,7 @@ impl<'a> fmt::Display for DirSizes<'a> {
 
         let string: String = two_row_table(2, table, false);
 
-        write!(f, "{string}")?;
-        Ok(())
+        f.write_str(&string)
     }
 }
 
@@ -627,13 +544,13 @@ impl<'a> fmt::Display for DirSizes<'a> {
 pub(crate) fn per_registry_summary(
     dir_size: &DirSizes<'_>,
     index_caches: &mut registry_index::RegistryIndicesCache,
-    pkg_caches: &mut registry_sources::RegistrySourceCaches,
-    registry_sources: &mut registry_pkg_cache::RegistryPkgCaches,
+    registry_sources: &mut registry_sources::RegistrySourceCaches,
+    pkg_caches: &mut registry_pkg_cache::RegistryPkgCaches,
 ) -> String {
     let mut table: Vec<TableLine> = vec![];
     table.extend(dir_size.header());
     table.extend(dir_size.bin());
-    table.extend(dir_size.registries_seperate(index_caches, pkg_caches, registry_sources));
+    table.extend(dir_size.registries_seperate(index_caches, registry_sources, pkg_caches));
     table.extend(dir_size.git());
 
     two_row_table(2, table, false)
@@ -928,6 +845,27 @@ Total:                          0  B
     0 git repo checkouts:       0  B\n";
 
         assert_eq!(output_is, output_should);
+    }
+
+    // sizes that differ are shown as "old => new", identical ones only once
+    #[test]
+    fn test_diff_helpers() {
+        assert_eq!(diff_size(5, 5), 5_u64.format_size(DECIMAL));
+        assert_eq!(
+            diff_size(5, 3),
+            format!(
+                "{} => {}",
+                5_u64.format_size(DECIMAL),
+                3_u64.format_size(DECIMAL)
+            )
+        );
+        assert_eq!(diff_count(2, 2, "crate archives"), "2 crate archives: ");
+        assert_eq!(
+            diff_count(4, 2, "crate archives"),
+            "4 => 2 crate archives: "
+        );
+        assert_eq!(registry_index_label(1), "Registry index: ");
+        assert_eq!(registry_index_label(3), "3 registry indices: ");
     }
 }
 
