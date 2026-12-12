@@ -106,11 +106,8 @@ pub(crate) fn rm_old_crates(
             let (pkgname, pkgver) = parse_version(pkgpath)?;
 
             if amount_to_keep == 0 {
-                removed_size += fs::metadata(pkgpath)
-                    .unwrap_or_else(|_| {
-                        panic!("Failed to get metadata of file '{}'", &pkgpath.display())
-                    })
-                    .len();
+                // a package that vanished in the meantime simply counts as 0
+                removed_size += fs::metadata(pkgpath).map_or(0, |m| m.len());
 
                 let dryrun_msg = format!(
                     "dry run: not actually deleting {} {} at {}",
@@ -135,11 +132,8 @@ pub(crate) fn rm_old_crates(
                 versions_of_this_package += 1;
                 if versions_of_this_package > amount_to_keep {
                     // we have seen this package too many times, queue for deletion
-                    removed_size += fs::metadata(pkgpath)
-                        .unwrap_or_else(|_| {
-                            panic!("Failed to get metadata of file '{}'", &pkgpath.display())
-                        })
-                        .len();
+                    // a package that vanished in the meantime simply counts as 0
+                    removed_size += fs::metadata(pkgpath).map_or(0, |m| m.len());
 
                     let dryrun_msg = format!(
                         "dry run: not actually deleting {} {} at {}",
@@ -330,22 +324,31 @@ pub(crate) fn remove_file(
             println!("{msg}");
         }
 
-        if path.is_file() && fs::remove_file(path).is_err() {
-            eprintln!("Warning: failed to remove file \"{}\".", path.display());
-        } else {
-            *size_changed = true;
-        }
-
-        if path.is_dir() {
-            if let Err(error) = remove_dir_all::remove_dir_all(path) {
-                eprintln!(
-                    "Warning: failed to recursively remove directory \"{}\".",
-                    path.display()
-                );
-                eprintln!("error: {error:?}");
-            } else {
-                *size_changed = true;
+        // one `symlink_metadata()` decides what to remove: real directories are
+        // removed recursively, everything else (files, symlinks, ...) is simply
+        // unlinked. in particular a symlink is never followed, so a symlink to a
+        // directory removes the link itself instead of its target. a path that
+        // vanished in the meantime (concurrent cargo activity) is a no-op.
+        match fs::symlink_metadata(path) {
+            Ok(md) if md.is_dir() => {
+                if let Err(error) = remove_dir_all::remove_dir_all(path) {
+                    eprintln!(
+                        "Warning: failed to recursively remove directory \"{}\".",
+                        path.display()
+                    );
+                    eprintln!("error: {error:?}");
+                } else {
+                    *size_changed = true;
+                }
             }
+            Ok(_) => {
+                if fs::remove_file(path).is_err() {
+                    eprintln!("Warning: failed to remove file \"{}\".", path.display());
+                } else {
+                    *size_changed = true;
+                }
+            }
+            Err(_) => {}
         }
     }
 }

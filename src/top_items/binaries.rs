@@ -27,10 +27,13 @@ struct BinInfo {
 
 impl BinInfo {
     fn new(path: &Path) -> Self {
-        let name = path.file_name().unwrap().to_str().unwrap().to_string();
-        let size = fs::metadata(path)
-            .unwrap_or_else(|_| panic!("Failed to get metadata of file '{}'", &path.display()))
-            .len();
+        // a binary that vanished in the meantime (concurrent `cargo install`)
+        // simply counts as size 0 instead of aborting the whole listing;
+        // non-UTF-8 names are shown lossily instead of panicking
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let size = fs::metadata(path).map_or(0, |m| m.len());
         Self { name, size }
     }
 

@@ -22,6 +22,14 @@ pub(crate) struct FileDesc {
     pub(crate) size: u64,
 }
 
+/// last path component as a string, lossily converted.
+/// unlike `path.file_name().unwrap().to_str().unwrap()` this neither panics
+/// on `..`/root paths nor on non-UTF-8 names.
+pub(crate) fn file_name_lossy(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
 pub(crate) fn dir_exists(path: &Path) -> bool {
     // check if a directory exists and print an warning message if not
     if path.exists() {

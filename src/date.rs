@@ -194,16 +194,17 @@ pub(crate) fn remove_files_by_dates(
         } // (Some(older), Some(younger)) => DateComparison::OlderOrYounger(older, younger),
     };
 
-    // for each file, get the access time
+    // for each file, get the access time; files that vanished in the meantime
+    // or whose access time cannot be read are skipped (never deleted blindly)
     let mut dates: Vec<FileWithDate> = files_of_components
         .into_iter()
-        .map(|path| {
-            let access_time = path.metadata().unwrap().accessed().unwrap();
+        .filter_map(|path| {
+            let access_time = path.metadata().ok()?.accessed().ok()?;
             let naive_datetime = chrono::DateTime::<Local>::from(access_time).naive_local();
-            FileWithDate {
+            Some(FileWithDate {
                 file: path,
                 access_date: naive_datetime,
-            }
+            })
         })
         .collect();
 
