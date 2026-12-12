@@ -128,6 +128,46 @@ impl Cache for GitRepoCache {
     }
 }
 
+#[cfg(test)]
+mod libtests {
+    use super::*;
+    use crate::cache::caches::Cache as _;
+    use pretty_assertions::assert_eq;
+    use std::fs as stdfs;
+
+    #[test]
+    fn test_files_are_cached_until_invalidated() {
+        // regression test: `files_calculated` used to never be set, so the
+        // whole git-db tree was re-walked on every single files() call
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("db");
+        stdfs::create_dir_all(root.join("repo").join("objects")).unwrap();
+        stdfs::write(root.join("repo").join("objects").join("pack"), vec![0_u8; 42]).unwrap();
+
+        let mut cache = GitRepoCache::new(root.clone());
+        assert_eq!(cache.files().len(), 1);
+        assert_eq!(cache.total_size(), 42);
+
+        // a file appearing now must not show up until invalidation
+        stdfs::write(root.join("repo").join("extra"), vec![0_u8; 1]).unwrap();
+        assert_eq!(cache.files().len(), 1);
+        assert_eq!(cache.total_size(), 42);
+
+        cache.invalidate();
+        assert_eq!(cache.files().len(), 2);
+        assert_eq!(cache.total_size(), 43);
+    }
+
+    #[test]
+    fn test_missing_directory_is_empty_not_a_panic() {
+        let mut cache = GitRepoCache::new(PathBuf::from("/definitely/not/a/real/path"));
+        assert!(cache.files().is_empty());
+        assert_eq!(cache.total_size(), 0);
+        assert!(cache.items().is_empty());
+        assert_eq!(cache.number_of_items(), 0);
+    }
+}
+
 impl GitRepoCache {
     pub(crate) fn items_sorted(&mut self) -> &[PathBuf] {
         let _ = self.items(); // prime cache

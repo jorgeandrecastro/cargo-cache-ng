@@ -271,3 +271,38 @@ impl RegistrySuperCache for RegistryIndicesCache {
         self.indices.len()
     }
 }
+
+#[cfg(test)]
+mod libtests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use std::fs;
+
+    #[test]
+    fn test_total_number_of_files_counts_files_not_bytes() {
+        // regression test: total_number_of_files() used to sum the byte sizes
+        // (and was never cached), returning nonsense instead of a file count
+        let tmp = tempfile::tempdir().unwrap();
+        let index_root = tmp.path().join("index");
+        let idx = index_root.join("github.com-1ecc6299db9ec823");
+        fs::create_dir_all(idx.join("ab").join("cd")).unwrap();
+        fs::write(idx.join("ab").join("cd").join("some-crate"), vec![0_u8; 1000]).unwrap();
+        fs::write(idx.join("config.json"), vec![0_u8; 10]).unwrap();
+
+        let mut caches = RegistryIndicesCache::new(index_root);
+        assert_eq!(caches.number_of_subcaches(), 1);
+        // walkdir entries: root, ab, ab/cd, the crate file, config.json
+        assert_eq!(caches.total_number_of_files(), 5);
+        assert_eq!(caches.total_size(), 1010);
+        // cached on the second call, same result
+        assert_eq!(caches.total_number_of_files(), 5);
+    }
+
+    #[test]
+    fn test_missing_index_dir_is_empty_not_a_panic() {
+        let mut caches = RegistryIndicesCache::new(PathBuf::from("/definitely/not/a/path"));
+        assert_eq!(caches.number_of_subcaches(), 0);
+        assert_eq!(caches.total_size(), 0);
+        assert_eq!(caches.total_number_of_files(), 0);
+    }
+}

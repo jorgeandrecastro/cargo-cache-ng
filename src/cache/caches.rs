@@ -185,3 +185,23 @@ pub(crate) fn registry_dirs(path: &Path) -> Vec<PathBuf> {
     dirs.sort_unstable();
     dirs
 }
+
+#[cfg(test)]
+mod libtests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn test_get_cache_name() {
+        // the trailing "-<hash>" is dropped
+        assert_eq!(
+            get_cache_name(Path::new("registry/index/github.com-1ecc6299db9ec823")),
+            "github.com"
+        );
+        // a name without a hash suffix is returned unchanged (not empty)
+        assert_eq!(get_cache_name(Path::new("registry/index/my-registry")), "my");
+        assert_eq!(get_cache_name(Path::new("registry/index/plainname")), "plainname");
+        // no file name at all
+        assert_eq!(get_cache_name(Path::new("/")), "");
+    }
+}

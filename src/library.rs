@@ -991,6 +991,28 @@ mod libtests {
     }
 
     #[test]
+    fn test_cumulative_dir_size_registry_counts_depth_two() {
+        // for registry dirs, file_number counts the entries at depth 2
+        // (e.g. the .crate files inside registry/cache/<registry>/),
+        // counted during the size walk, without a second traversal
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_root = tmp.path().join("registry").join("cache");
+        let reg = cache_root.join("github.com-1ecc6299db9ec823");
+        fs::create_dir_all(&reg).unwrap();
+        fs::write(reg.join("a-1.0.crate"), vec![0_u8; 10]).unwrap();
+        fs::write(reg.join("b-2.0.crate"), vec![0_u8; 20]).unwrap();
+        // a nested entry must not be counted (depth 3)
+        let nested = reg.join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("deep"), vec![0_u8; 5]).unwrap();
+
+        let info = cumulative_dir_size(&cache_root);
+        // depth 2 seen from cache_root: a, b and nested
+        assert_eq!(info.file_number, 3, "file_number: {}", info.file_number);
+        assert!(info.dir_size >= 35, "dir_size: {}", info.dir_size);
+    }
+
+    #[test]
     fn test_size_diff_format_zero_before_has_no_percentage() {
         let s = size_diff_format(0, 1000, false);
         assert!(!s.contains("inf"), "got: {s}");

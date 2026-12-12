@@ -8,18 +8,15 @@
 // except according to those terms.
 
 use std::fmt::Write as _;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::cache::caches::{Cache, RegistrySuperCache};
 use crate::cache::*;
-use crate::library::Error;
+use crate::library::{size_of_path, Error};
 
 use clap::ArgMatches;
 use humansize::{FormatSize, DECIMAL};
-use rayon::prelude::*;
 use regex::Regex;
-use walkdir::WalkDir;
 
 #[derive(Debug)]
 struct File<'a> {
@@ -32,8 +29,7 @@ struct File<'a> {
 #[inline]
 fn path_to_name_stemmed(path: &Path) -> String {
     path.file_stem()
-        .unwrap()
-        .to_str()
+        .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_string()
 }
@@ -41,8 +37,7 @@ fn path_to_name_stemmed(path: &Path) -> String {
 #[inline]
 fn path_to_name_unstemmed(path: &Path) -> String {
     path.file_name()
-        .unwrap()
-        .to_str()
+        .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_string()
 }
@@ -51,9 +46,8 @@ fn binary_to_file(path: &Path) -> File<'_> {
     File {
         path,
         name: path_to_name_unstemmed(path),
-        size: fs::metadata(path)
-            .unwrap_or_else(|_| panic!("Failed to get metadata of file '{}'", &path.display()))
-            .len(),
+        // a binary that vanished in the meantime counts as size 0
+        size: size_of_path(path),
     }
 }
 
@@ -61,18 +55,8 @@ fn git_checkout_to_file(path: &Path) -> File<'_> {
     File {
         path,
         name: path_to_name_unstemmed(path),
-        size: WalkDir::new(path.display().to_string())
-            .into_iter()
-            .map(|d| d.unwrap().into_path())
-            .filter(|f| f.exists())
-            .collect::<Vec<PathBuf>>()
-            .par_iter()
-            .map(|f| {
-                fs::metadata(f)
-                    .unwrap_or_else(|_| panic!("Failed to read size of file: '{f:?}'"))
-                    .len()
-            })
-            .sum(),
+        // one `stat()` per entry, no intermediate path list
+        size: size_of_path(path),
     }
 }
 
@@ -80,18 +64,8 @@ fn bare_repo_to_file(path: &Path) -> File<'_> {
     File {
         path,
         name: path_to_name_unstemmed(path),
-        size: WalkDir::new(path.display().to_string())
-            .into_iter()
-            .map(|d| d.unwrap().into_path())
-            .filter(|f| f.exists())
-            .collect::<Vec<PathBuf>>()
-            .par_iter()
-            .map(|f| {
-                fs::metadata(f)
-                    .unwrap_or_else(|_| panic!("Failed to read size of file: '{f:?}'"))
-                    .len()
-            })
-            .sum(),
+        // one `stat()` per entry, no intermediate path list
+        size: size_of_path(path),
     }
 }
 
@@ -100,18 +74,8 @@ fn registry_pkg_cache_to_file(path: &Path) -> File<'_> {
         // todo: sum up the versions
         path,
         name: path_to_name_stemmed(path),
-        size: WalkDir::new(path.display().to_string())
-            .into_iter()
-            .map(|d| d.unwrap().into_path())
-            .filter(|f| f.exists())
-            .collect::<Vec<PathBuf>>()
-            .par_iter()
-            .map(|f| {
-                fs::metadata(f)
-                    .unwrap_or_else(|_| panic!("Failed to read size of file: '{f:?}'"))
-                    .len()
-            })
-            .sum(),
+        // one `stat()` per entry, no intermediate path list
+        size: size_of_path(path),
     }
 }
 
@@ -120,18 +84,8 @@ fn registry_source_cache_to_file(path: &Path) -> File<'_> {
         // todo: sum up the versions
         path,
         name: path_to_name_unstemmed(path),
-        size: WalkDir::new(path.display().to_string())
-            .into_iter()
-            .map(|d| d.unwrap().into_path())
-            .filter(|f| f.exists())
-            .collect::<Vec<PathBuf>>()
-            .par_iter()
-            .map(|f| {
-                fs::metadata(f)
-                    .unwrap_or_else(|_| panic!("Failed to read size of file: '{f:?}'"))
-                    .len()
-            })
-            .sum(),
+        // one `stat()` per entry, no intermediate path list
+        size: size_of_path(path),
     }
 }
 

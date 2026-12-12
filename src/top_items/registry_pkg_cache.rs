@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::cache::caches::RegistrySuperCache;
 use crate::cache::registry_pkg_cache;
 use crate::tables::format_table;
-use crate::top_items::common::{dir_exists, FileDesc, Pair};
+use crate::top_items::common::{dir_exists, file_name_lossy, FileDesc, Pair};
 
 use humansize::{FormatSize, DECIMAL};
 use rayon::prelude::*;
@@ -22,7 +22,7 @@ use rayon::prelude::*;
 #[inline]
 fn name_from_path(path: &Path) -> String {
     // path:  .../xz2-0.1.4.crate
-    let last_item = path.file_name().unwrap().to_str().unwrap().to_string();
+    let last_item = file_name_lossy(path);
     // last_item: xz2-0.1.4.crate
     let mut v = last_item.split('-').collect::<Vec<_>>();
     let _ = v.pop(); // remove everything after last "-"
@@ -33,9 +33,8 @@ fn name_from_path(path: &Path) -> String {
 impl FileDesc {
     pub(crate) fn new_from_reg_cache(path: &Path) -> Self {
         let name = name_from_path(path);
-        let size = fs::metadata(path)
-            .unwrap_or_else(|_| panic!("Failed to get metadata of file '{}'", &path.display()))
-            .len();
+        // a .crate file that vanished in the meantime counts as size 0
+        let size = fs::metadata(path).map_or(0, |m| m.len());
 
         Self {
             path: path.into(),
@@ -58,16 +57,15 @@ impl RgchInfo {
     fn new(path: &Path, counter: u32, total_size: u64) -> Self {
         let name: String;
         let size: u64;
-        if path.exists() {
-            size = fs::metadata(path)
-                .unwrap_or_else(|_| panic!("Failed to get metadata of file '{}'", &path.display()))
-                .len();
-            let n = path.file_name().unwrap().to_str().unwrap().to_string();
+        // one `stat()` decides both branches (instead of exists() + metadata())
+        if let Ok(md) = fs::metadata(path) {
+            size = md.len();
+            let n = file_name_lossy(path);
             let mut v = n.split('-').collect::<Vec<_>>();
             let _ = v.pop();
             name = v.join("-");
         } else {
-            name = path.file_name().unwrap().to_str().unwrap().to_string();
+            name = file_name_lossy(path);
 
             size = 0;
         }

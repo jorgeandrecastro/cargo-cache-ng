@@ -14,16 +14,16 @@ use std::path::{Path, PathBuf};
 use crate::cache::caches::Cache;
 use crate::cache::*;
 use crate::tables::format_table;
-use crate::top_items::common::{dir_exists, FileDesc, Pair};
+use crate::library::size_of_path;
+use crate::top_items::common::{dir_exists, file_name_lossy, FileDesc, Pair};
 
 use humansize::{FormatSize, DECIMAL};
 use rayon::prelude::*;
-use walkdir::WalkDir;
 
 #[inline]
 fn name_from_path(path: &Path) -> String {
     // path: ~/.cargo/git/db/yaml-rust-07c50cf5815b3a80
-    let filename = path.file_name().unwrap().to_str().unwrap().to_string();
+    let filename = file_name_lossy(path);
     // filename: yaml-rust-07c50cf5815b3a80
     let mut crate_name = filename.split('-').collect::<Vec<&str>>();
     let _ = crate_name.pop(); // remove the last item
@@ -34,21 +34,9 @@ fn name_from_path(path: &Path) -> String {
 impl FileDesc {
     fn new_from_git_bare(path: &Path) -> Self {
         let name = name_from_path(path);
-        let walkdir = WalkDir::new(path.display().to_string());
-        let size = walkdir
-            .into_iter()
-            .map(|e| e.unwrap().path().to_owned())
-            .filter(|f| f.exists())
-            .collect::<Vec<_>>()
-            .par_iter()
-            .map(|f| {
-                fs::metadata(f)
-                    .unwrap_or_else(|_| {
-                        panic!("Failed to get metadata of file '{}'", &path.display())
-                    })
-                    .len()
-            })
-            .sum();
+        // one `stat()` per entry, no intermediate path list; a repo that
+        // vanished in the meantime simply counts as size 0
+        let size = size_of_path(path);
 
         Self {
             path: path.into(),
@@ -71,19 +59,18 @@ impl RepoInfo {
     fn new(path: &Path, counter: u32, total_size: u64) -> Self {
         let size: u64;
         let name: String;
-        if path.exists() {
+        // one `stat()` decides both branches (instead of exists() + metadata())
+        if let Ok(md) = fs::metadata(path) {
             // get the string
-            let name_tmp = path.file_name().unwrap().to_str().unwrap().to_string();
+            let name_tmp = file_name_lossy(path);
             // remove the hash from the path (mdbook-e6b52d90d4246c70 => mdbook)
             let mut tmp_name = name_tmp.split('-').collect::<Vec<_>>();
             let _ = tmp_name.pop(); // remove the hash
             name = tmp_name.join("-"); // rejoin with "-"
-            size = fs::metadata(path)
-                .unwrap_or_else(|_| panic!("Failed to get metadata of file '{}'", &path.display()))
-                .len();
+            size = md.len();
         } else {
             // tests
-            name = path.file_name().unwrap().to_str().unwrap().to_string();
+            name = file_name_lossy(path);
             size = 0;
         }
         Self {

@@ -96,3 +96,28 @@ impl Cache for BinaryCache {
         self.files().len()
     }
 }
+
+#[cfg(test)]
+mod libtests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn test_bin_cache_scan_and_missing_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("tool-a"), vec![0_u8; 100]).unwrap();
+        fs::write(tmp.path().join("tool-b"), vec![0_u8; 23]).unwrap();
+        fs::create_dir(tmp.path().join("not-a-binary")).unwrap();
+
+        let mut cache = BinaryCache::new(tmp.path().to_path_buf());
+        assert_eq!(cache.files().len(), 2);
+        assert_eq!(cache.number_of_files(), 2);
+        assert_eq!(cache.total_size(), 123);
+
+        // a missing bin directory is empty, not a panic (used to abort)
+        let mut missing = BinaryCache::new(tmp.path().join("nope"));
+        assert!(missing.files().is_empty());
+        assert_eq!(missing.number_of_files(), 0);
+        assert_eq!(missing.total_size(), 0);
+    }
+}
