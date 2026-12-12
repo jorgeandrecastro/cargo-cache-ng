@@ -17,14 +17,6 @@ pub(crate) trait Cache {
     /// creates a new cache object
     fn new(path: PathBuf) -> Self;
 
-    /// returns reference to the root path of the cache
-    fn path(&self) -> &PathBuf;
-
-    /// checks if the path to the directory of an object exists
-    fn path_exists(&self) -> bool {
-        self.path().exists()
-    }
-
     /// invalidates the cache
     fn invalidate(&mut self);
 
@@ -33,12 +25,6 @@ pub(crate) trait Cache {
 
     /// list of files of the cache
     fn files(&mut self) -> &[PathBuf];
-
-    /// list of files of the cache, sorted
-    fn files_sorted(&mut self) -> &[PathBuf];
-
-    /// the cache is known to be empty because it was just cleared / the directory removed
-    fn known_to_be_empty(&mut self);
 
     /// items, for example git repos or checkouts
     fn items(&mut self) -> &[PathBuf];
@@ -95,11 +81,6 @@ pub(crate) trait RegistrySubCache {
     /// /returns the name of the registry
     fn name(&self) -> &str;
 
-    /// check if the root path of the Cache exists
-    fn path_exists(&self) -> bool {
-        self.path().exists()
-    }
-
     /// invalidates the cache
     fn invalidate(&mut self);
 
@@ -118,10 +99,6 @@ pub(crate) trait RegistrySubCache {
     /// path of the cache
     fn path(&self) -> &PathBuf;
 
-    /// the cache is known to be empty because it was just cleared / the directory removed
-    /// this method sets the caches state back to 0 basically if we know we just cleared it
-    fn known_to_be_empty(&mut self);
-
     /// the items we care about, for registry pkg cache, this is foo.crate,
     /// for registry src cache this is the foo-1.2.3 directory
     /// unsorted!
@@ -133,6 +110,7 @@ pub(crate) trait RegistrySubCache {
 
 /// get the name of a cache directory from a path.
 /// if the full path is bla/github.com-1ecc6299db9ec823, we return github.com
+/// a name without a `-<hash>` suffix is returned unchanged.
 pub(crate) fn get_cache_name(path: &Path) -> String {
     // last path element: bla/github.com-1ecc6299db9ec823 -> github.com-1ecc6299db9ec823
     let last = path
@@ -140,7 +118,41 @@ pub(crate) fn get_cache_name(path: &Path) -> String {
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     // drop the trailing "-<hash>" (no allocation of an intermediate Vec)
-    last.rsplit_once('-').map_or("", |(name, _hash)| name).to_string()
+    let name = last.rsplit_once('-').map_or(&*last, |(name, _hash)| name);
+    name.to_string()
+}
+
+/// length of a regular file behind a `walkdir` entry, following symlinks to files.
+/// `None` for directories, broken symlinks and entries that vanished while walking
+/// (e.g. a concurrent `cargo build` modifying the cache).
+/// uses the already-known file type: one `stat()` only, and only for files/symlinks.
+pub(crate) fn walkdir_entry_file_len(entry: &walkdir::DirEntry) -> Option<u64> {
+    let file_type = entry.file_type();
+    if file_type.is_file() {
+        entry.metadata().ok().map(|m| m.len())
+    } else if file_type.is_symlink() {
+        fs::metadata(entry.path())
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    } else {
+        None
+    }
+}
+
+/// same as [`walkdir_entry_file_len`], for entries of a plain `fs::read_dir`.
+pub(crate) fn std_entry_file_len(entry: &fs::DirEntry) -> Option<u64> {
+    let file_type = entry.file_type().ok()?;
+    if file_type.is_file() {
+        entry.metadata().ok().map(|m| m.len())
+    } else if file_type.is_symlink() {
+        fs::metadata(entry.path())
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    } else {
+        None
+    }
 }
 
 /// lists the registry directories (`github.com-1ecc6299db9ec823`, ...) found in `path`,

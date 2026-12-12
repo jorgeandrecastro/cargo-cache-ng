@@ -7,12 +7,13 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
-use std::fs;
 use std::path::PathBuf;
 
-use crate::cache::caches::{get_cache_name, RegistrySubCache, RegistrySuperCache};
+use crate::cache::caches::{
+    get_cache_name, registry_dirs, walkdir_entry_file_len, RegistrySubCache, RegistrySuperCache,
+};
 
-use rayon::iter::*;
+use rayon::prelude::*;
 use walkdir::WalkDir;
 
 /// describes a single index of a crate registry index
@@ -27,8 +28,35 @@ pub(crate) struct RegistryIndex {
     number_of_files: Option<usize>,
     /// flag to check if we have already calculated the files
     files_calculated: bool, // TODO: make this Option<Vec<PathBuf>>
+    /// is `files` already sorted? avoids re-sorting on every call
+    files_sorted: bool,
     /// list of files contained in the index
     files: Vec<PathBuf>,
+}
+
+impl RegistryIndex {
+    /// single pass over the index directory: fills the file list, the file
+    /// count and the total size together (one `stat()` per file). unreadable
+    /// or vanished entries (concurrent `cargo` activity) are skipped instead
+    /// of panicking. as before, `files` contains every walked entry, while
+    /// only regular files count towards the size.
+    fn scan(&mut self) {
+        let mut files = Vec::new();
+        let mut size = 0_u64;
+        // walk the path directly instead of allocating via `display().to_string()`
+        for entry in WalkDir::new(&self.path)
+            .into_iter()
+            .filter_map(Result::ok)
+        {
+            size += walkdir_entry_file_len(&entry).unwrap_or(0);
+            files.push(entry.into_path());
+        }
+        self.number_of_files = Some(files.len());
+        self.size = Some(size);
+        self.files = files;
+        self.files_calculated = true;
+        self.files_sorted = false;
+    }
 }
 
 impl RegistrySubCache for RegistryIndex {
@@ -40,6 +68,7 @@ impl RegistrySubCache for RegistryIndex {
             size: None,
             number_of_files: None,
             files_calculated: false,
+            files_sorted: false,
             files: vec![],
         }
     }
@@ -47,12 +76,6 @@ impl RegistrySubCache for RegistryIndex {
     // returns the name of the registry
     fn name(&self) -> &str {
         &self.name
-    }
-
-    /// check if the path is still present
-    #[inline]
-    fn path_exists(&self) -> bool {
-        self.path().exists()
     }
 
     fn path(&self) -> &PathBuf {
@@ -64,60 +87,24 @@ impl RegistrySubCache for RegistryIndex {
     fn invalidate(&mut self) {
         self.size = None;
         self.files_calculated = false;
+        self.files_sorted = false;
         self.number_of_files = None;
-        self.files = vec![];
-    }
-
-    fn known_to_be_empty(&mut self) {
-        self.size = Some(0);
-        self.files_calculated = true;
-        self.number_of_files = Some(0);
-        self.files = Vec::new();
+        // keep the allocation for the next scan
+        self.files.clear();
     }
 
     fn total_size(&mut self) -> u64 {
-        match self.size {
-            Some(size) => size,
-            None => {
-                if self.path.is_dir() {
-                    // get the size of all files in path dir
-                    let total_size = self
-                        .files()
-                        .par_iter()
-                        .filter(|f| f.is_file())
-                        .map(|f| {
-                            fs::metadata(f)
-                                .unwrap_or_else(|_| panic!("Failed to get size of file: '{f:?}'"))
-                                .len()
-                        })
-                        .sum();
-                    self.size = Some(total_size);
-                    total_size
-                } else {
-                    self.known_to_be_empty();
-                    0
-                }
-            }
+        if self.size.is_none() {
+            // scan() computes the size in the same pass as the file list
+            let _ = self.files();
         }
+        self.size.unwrap_or(0)
     }
 
     // return a slice of files belonging to this cache
     fn files(&mut self) -> &[PathBuf] {
-        if self.files_calculated {
-            // do nothing and return
-        } else if self.path_exists() {
-            let walkdir = WalkDir::new(self.path.display().to_string());
-            let vec = walkdir
-                .into_iter()
-                .map(|direntry| direntry.unwrap().into_path())
-                .collect::<Vec<PathBuf>>();
-
-            self.number_of_files = Some(vec.len());
-
-            self.files = vec;
-            self.files_calculated = true;
-        } else {
-            self.known_to_be_empty();
+        if !self.files_calculated {
+            self.scan();
         }
         &self.files
     }
@@ -127,21 +114,19 @@ impl RegistrySubCache for RegistryIndex {
         if let Some(number) = self.number_of_files {
             number
         } else {
-            // prime the cache
-            let _ = self.files();
-            if let Some(n) = self.number_of_files {
-                n
-            } else {
-                unreachable!();
-            }
+            // prime the cache; this sets number_of_files
+            self.files().len()
         }
     }
 
-    // sort the saved files and return them
+    // sort the saved files (only once) and return them
     fn files_sorted(&mut self) -> &[PathBuf] {
         let _ = self.files(); // prime cache
-        self.files.sort();
-        self.files()
+        if !self.files_sorted {
+            self.files.sort_unstable(); // paths are unique, stability is useless
+            self.files_sorted = true;
+        }
+        &self.files
     }
 
     // note: it does not really make sense to have
@@ -173,6 +158,8 @@ pub(crate) struct RegistryIndicesCache {
     total_size: Option<u64>,
     /// number of files of all indices combined
     total_number_of_files: Option<usize>,
+    /// have we calculated `indices_paths`?
+    items_calculated: bool,
     /// indices but as paths
     indices_paths: Vec<PathBuf>,
 }
@@ -182,25 +169,11 @@ impl RegistrySuperCache for RegistryIndicesCache {
 
     /// create a new empty `RegistryIndexCache`
     fn new(path: PathBuf) -> Self {
-        if !path.exists() {
-            return Self {
-                path,
-                number_of_indices: 0,
-                indices: vec![],
-                total_number_of_files: None,
-                total_size: None,
-                indices_paths: Vec::new(),
-            };
-        }
-
-        let indices_dirs = std::fs::read_dir(&path)
-            .unwrap_or_else(|_| panic!("failed to read directory {}", path.display()));
-        // map the dirs to RegistryIndexCaches and return them as vector
-        #[allow(clippy::manual_filter_map)]
-        let indices = indices_dirs
-            .map(|direntry| direntry.unwrap().path())
-            .filter(|p| p.is_dir() && p.file_name().unwrap().to_str().unwrap().contains('-'))
-            //.inspect(|p| println!("p: {:?}", p))
+        // empty if the directory does not exist or cannot be read;
+        // `registry_dirs()` checks names and directory-ness via the
+        // already-known `file_type()`, without panicking on odd entries
+        let indices = registry_dirs(&path)
+            .into_iter()
             .map(RegistryIndex::new)
             .collect::<Vec<RegistryIndex>>();
 
@@ -210,6 +183,7 @@ impl RegistrySuperCache for RegistryIndicesCache {
             indices,
             total_number_of_files: None,
             total_size: None,
+            items_calculated: false,
             indices_paths: Vec::new(),
         }
     }
@@ -219,26 +193,31 @@ impl RegistrySuperCache for RegistryIndicesCache {
     }
 
     fn invalidate(&mut self) {
-        self.number_of_indices = 0;
+        self.number_of_indices = self.indices.len();
         self.total_size = None;
         self.total_number_of_files = None;
+        self.items_calculated = false;
+        // keep the allocation for the next rebuild
+        self.indices_paths.clear();
         self.indices
             .iter_mut()
             .for_each(RegistrySubCache::invalidate);
     }
 
     fn files(&mut self) -> Vec<PathBuf> {
-        let mut all_files = Vec::new();
+        // prime all subcaches first so the result can be allocated exactly once
+        let total: usize = self.indices.iter_mut().map(|index| index.files().len()).sum();
+        let mut all_files = Vec::with_capacity(total);
         for index in &mut self.indices {
-            all_files.extend(index.files().to_vec());
+            // copy straight from the slice, no intermediate Vec per index
+            all_files.extend_from_slice(index.files());
         }
-
         all_files
     }
 
     fn files_sorted(&mut self) -> Vec<PathBuf> {
         let mut files_sorted = self.files();
-        files_sorted.sort();
+        files_sorted.sort_unstable(); // paths are unique, stability is useless
         files_sorted
     }
 
@@ -247,12 +226,12 @@ impl RegistrySuperCache for RegistryIndicesCache {
         if let Some(size) = self.total_size {
             size
         } else {
-            let total_size = self
+            // indices are independent: compute them in parallel
+            let total_size: u64 = self
                 .indices
-                .iter_mut()
+                .par_iter_mut()
                 .map(RegistrySubCache::total_size)
                 .sum();
-
             self.total_size = Some(total_size);
             total_size
         }
@@ -262,31 +241,33 @@ impl RegistrySuperCache for RegistryIndicesCache {
     }
 
     fn total_number_of_files(&mut self) -> usize {
-        match self.total_number_of_files {
-            Some(number) => number,
-            None => {
-                //@TODO make everything used here return usize
-                #[allow(clippy::cast_possible_truncation)]
-                self.indices
-                    .iter_mut()
-                    .map(|index| index.total_size() as usize)
-                    .sum()
-            }
+        if let Some(number) = self.total_number_of_files {
+            number
+        } else {
+            let number: usize = self
+                .indices
+                .par_iter_mut()
+                .map(RegistrySubCache::number_of_files)
+                .sum();
+            self.total_number_of_files = Some(number);
+            number
         }
     }
 
     fn items(&mut self) -> &[PathBuf] {
-        let v: Vec<PathBuf> = self
-            .caches()
-            .iter()
-            .map(|index| index.path().clone())
-            .collect();
-        self.indices_paths = v;
+        if !self.items_calculated {
+            self.indices_paths = self
+                .indices
+                .iter()
+                .map(|index| index.path().clone())
+                .collect();
+            self.items_calculated = true;
+        }
         &self.indices_paths
     }
 
     // see above
     fn number_of_items(&mut self) -> usize {
-        self.caches().len()
+        self.indices.len()
     }
 }

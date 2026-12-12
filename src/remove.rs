@@ -25,9 +25,10 @@ pub(crate) enum DryRunMessage<'a> {
 }
 
 fn parse_version(path: &Path) -> Result<(String, String), Error> {
+    // a non-UTF-8 file name is reported as malformed instead of panicking
     #[allow(clippy::single_match_else)]
-    let filename = match path.file_stem() {
-        Some(name) => name.to_str().unwrap().to_string(),
+    let filename = match path.file_stem().and_then(|name| name.to_str()) {
+        Some(name) => name.to_string(),
         None => {
             return Err(Error::MalformedPackageName(path.display().to_string()));
         }
@@ -72,12 +73,28 @@ pub(crate) fn rm_old_crates(
     // remove crate sources from cache
     // src can be completely removed since we can always rebuilt it from cache (by extracting packages)
     let mut removed_size = 0;
-    // walk registry repos
-    for repo in fs::read_dir(registry_src_path).unwrap() {
-        let mut crate_list = fs::read_dir(repo.unwrap().path())
-            .unwrap()
-            .map(|cratepath| cratepath.unwrap().path())
-            .collect::<Vec<PathBuf>>();
+    // walk registry repos; unreadable directories are skipped with a warning
+    // (concurrent cargo activity, permissions, ...) instead of panicking
+    let Ok(repos) = fs::read_dir(registry_src_path) else {
+        eprintln!(
+            "Warning: failed to read registry sources directory \"{}\".",
+            registry_src_path.display()
+        );
+        return Ok(());
+    };
+    for repo in repos.filter_map(Result::ok) {
+        let repo_path = repo.path();
+        let Ok(entries) = fs::read_dir(&repo_path) else {
+            eprintln!(
+                "Warning: failed to read registry directory \"{}\".",
+                repo_path.display()
+            );
+            continue;
+        };
+        let mut crate_list: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|cratepath| cratepath.path())
+            .collect();
         crate_list.sort();
         crate_list.reverse();
 

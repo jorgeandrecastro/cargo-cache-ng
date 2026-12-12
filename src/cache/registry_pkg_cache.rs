@@ -62,15 +62,8 @@ impl RegistrySubCache for RegistryPkgCache {
         self.files_calculated = false;
         self.files_sorted = false;
         self.number_of_files = None;
-        self.files = vec![];
-    }
-
-    fn known_to_be_empty(&mut self) {
-        self.size = Some(0);
-        self.files_calculated = true;
-        self.files_sorted = true;
-        self.number_of_files = Some(0);
-        self.files = Vec::new();
+        // keep the allocation for the next scan
+        self.files.clear();
     }
 
     fn total_size(&mut self) -> u64 {
@@ -190,17 +183,20 @@ impl RegistrySuperCache for RegistryPkgCaches {
     }
 
     fn invalidate(&mut self) {
-        self.number_of_caches = 0;
+        self.number_of_caches = self.caches.len();
         self.total_size = None;
         self.total_number_of_files = None;
-        self.items = Vec::new();
+        // keep the allocation for the next rebuild
+        self.items.clear();
         self.caches
             .iter_mut()
             .for_each(RegistrySubCache::invalidate);
     }
 
     fn files(&mut self) -> Vec<PathBuf> {
-        let mut all_files = Vec::new();
+        // prime all subcaches first so the result can be allocated exactly once
+        let total: usize = self.caches.iter_mut().map(|cache| cache.files().len()).sum();
+        let mut all_files = Vec::with_capacity(total);
         for cache in &mut self.caches {
             // copy straight from the slice, no intermediate Vec
             all_files.extend_from_slice(cache.files());
@@ -210,7 +206,7 @@ impl RegistrySuperCache for RegistryPkgCaches {
 
     fn files_sorted(&mut self) -> Vec<PathBuf> {
         let mut files_sorted = self.files();
-        files_sorted.sort_unstable();
+        files_sorted.sort_unstable(); // paths are unique, stability is useless
         files_sorted
     }
 

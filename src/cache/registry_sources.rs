@@ -10,7 +10,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::cache::caches::{get_cache_name, registry_dirs, RegistrySubCache, RegistrySuperCache};
+use crate::cache::caches::{
+    get_cache_name, registry_dirs, walkdir_entry_file_len, RegistrySubCache, RegistrySuperCache,
+};
 
 use rayon::prelude::*;
 use walkdir::WalkDir;
@@ -22,20 +24,11 @@ fn scan_dir(root: &Path) -> (Vec<PathBuf>, u64) {
     let mut size = 0_u64;
 
     for entry in WalkDir::new(root).into_iter().filter_map(Result::ok) {
-        let file_type = entry.file_type();
-        if file_type.is_file() {
-            if let Ok(md) = entry.metadata() {
-                size += md.len();
-            }
+        // symlinks to files count as files; entries that vanished while
+        // walking are skipped instead of being listed with a size of 0
+        if let Some(len) = walkdir_entry_file_len(&entry) {
+            size += len;
             files.push(entry.into_path());
-        } else if file_type.is_symlink() {
-            // keep the old behaviour: symlinks to files count as files
-            if let Ok(md) = fs::metadata(entry.path()) {
-                if md.is_file() {
-                    size += md.len();
-                    files.push(entry.into_path());
-                }
-            }
         }
     }
     (files, size)
@@ -128,30 +121,19 @@ impl RegistrySubCache for RegistrySourceCache {
         self.files_calculated = false;
         self.files_sorted = false;
         self.number_of_files = None;
-        self.files = vec![];
+        // keep the allocations for the next scan
+        self.files.clear();
         self.items_calculated = false;
-        self.items = vec![];
-    }
-
-    fn known_to_be_empty(&mut self) {
-        self.size = Some(0);
-        self.files_calculated = true;
-        self.files_sorted = true;
-        self.number_of_files = Some(0);
-        self.files = Vec::new();
-        self.items_calculated = true;
-        self.items = Vec::new();
+        self.items.clear();
     }
 
     fn files(&mut self) -> &[PathBuf] {
         // BUGFIX: the old code had an empty `if self.files_calculated {}` block and
         // then walked the whole directory again on EVERY call.
         if !self.files_calculated {
-            if self.path_exists() {
-                self.scan();
-            } else {
-                self.known_to_be_empty();
-            }
+            // scan() treats a missing/unreadable directory as empty all by
+            // itself, so no separate exists() `stat()` is needed here
+            self.scan();
         }
         &self.files
     }
@@ -244,7 +226,8 @@ impl RegistrySuperCache for RegistrySourceCaches {
     fn invalidate(&mut self) {
         self.total_number_of_files = None;
         self.total_size = None;
-        self.items = vec![];
+        // keep the allocation for the next rebuild
+        self.items.clear();
         self.items_calculated = false;
         self.caches
             .iter_mut()
@@ -252,7 +235,9 @@ impl RegistrySuperCache for RegistrySourceCaches {
     }
 
     fn files(&mut self) -> Vec<PathBuf> {
-        let mut all_files = Vec::new();
+        // prime all subcaches first so the result can be allocated exactly once
+        let total: usize = self.caches.iter_mut().map(|cache| cache.files().len()).sum();
+        let mut all_files = Vec::with_capacity(total);
         for cache in &mut self.caches {
             // copy straight from the slice, no intermediate Vec
             all_files.extend_from_slice(cache.files());
@@ -262,7 +247,7 @@ impl RegistrySuperCache for RegistrySourceCaches {
 
     fn files_sorted(&mut self) -> Vec<PathBuf> {
         let mut files_sorted = self.files();
-        files_sorted.sort_unstable();
+        files_sorted.sort_unstable(); // paths are unique, stability is useless
         files_sorted
     }
 

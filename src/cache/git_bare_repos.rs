@@ -10,9 +10,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::cache::caches::Cache;
+use crate::cache::caches::{walkdir_entry_file_len, Cache};
 
-use rayon::prelude::*;
 use walkdir::WalkDir;
 
 pub(crate) struct GitRepoCache {
@@ -21,8 +20,32 @@ pub(crate) struct GitRepoCache {
     files_calculated: bool,
     files: Vec<PathBuf>,
     items_calculated: bool,
+    items_sorted: bool,
     items: Vec<PathBuf>,
     number_of_items: Option<usize>,
+}
+
+impl GitRepoCache {
+    /// single pass over the git-db directory: fills the file list and the
+    /// total size together (one `stat()` per file). unreadable or vanished
+    /// entries (concurrent `cargo` activity) are skipped instead of panicking.
+    fn scan_files(&mut self) {
+        let mut files = Vec::new();
+        let mut size = 0_u64;
+        // walk the path directly instead of allocating via `display().to_string()`
+        for entry in WalkDir::new(&self.path)
+            .into_iter()
+            .filter_map(Result::ok)
+        {
+            if let Some(len) = walkdir_entry_file_len(&entry) {
+                size += len;
+                files.push(entry.into_path());
+            }
+        }
+        self.total_size = Some(size);
+        self.files = files;
+        self.files_calculated = true;
+    }
 }
 
 impl Cache for GitRepoCache {
@@ -34,100 +57,69 @@ impl Cache for GitRepoCache {
             files_calculated: false,
             files: Vec::new(),
             items_calculated: false,
+            items_sorted: false,
             items: Vec::new(),
             number_of_items: None,
         }
-    }
-
-    fn path(&self) -> &PathBuf {
-        &self.path
     }
 
     fn invalidate(&mut self) {
         self.total_size = None;
         self.files_calculated = false;
         self.items_calculated = false;
+        self.items_sorted = false;
         self.number_of_items = None;
-    }
-
-    fn known_to_be_empty(&mut self) {
-        self.total_size = Some(0);
-        self.files = Vec::new();
-        self.files_calculated = true;
-        self.items_calculated = true;
-        self.number_of_items = Some(0);
+        // keep the allocations for the next scan
+        self.files.clear();
+        self.items.clear();
     }
 
     fn total_size(&mut self) -> u64 {
-        if Self::items(self).is_empty() {
-            return 0;
-        }
-
         if let Some(total_size) = self.total_size {
             total_size
-        } else if self.path.is_dir() {
-            // get the size of all files in path dir
-            let total_size = self
-                .files()
-                .par_iter()
-                .filter(|f| f.is_file())
-                .map(|f| fs::metadata(f).unwrap().len())
-                .sum();
-            self.total_size = Some(total_size);
-            total_size
         } else {
-            self.known_to_be_empty();
-            0
+            // scan_files() computes the size in the same pass as the file list
+            let _ = self.files();
+            self.total_size.unwrap_or(0)
         }
     }
 
     // all files of this cache
     fn files(&mut self) -> &[PathBuf] {
-        if self.files_calculated {
-            // do nothing and return
-        } else if self.path_exists() {
-            let walkdir = WalkDir::new(self.path.display().to_string());
-            let v = walkdir
-                .into_iter()
-                .map(|d| d.unwrap().into_path())
-                .filter(|d| d.is_file())
-                .collect::<Vec<PathBuf>>();
-            self.files = v;
-        } else {
-            self.known_to_be_empty();
+        if !self.files_calculated {
+            self.scan_files();
         }
         &self.files
     }
 
-    fn files_sorted(&mut self) -> &[PathBuf] {
-        let _ = self.files(); // prime cache
-        self.files.sort();
-        self.files()
-    }
-
     // list of bare git repos
     fn items(&mut self) -> &[PathBuf] {
-        if self.items_calculated {
-            // do nothing and return
-        } else if self.path_exists() {
-            let repo_list = fs::read_dir(&self.path)
-                .unwrap_or_else(|_| panic!("Failed to read directory: '{:?}'", &self.path))
-                .map(|cratepath| cratepath.unwrap().path())
-                .filter(|p| p.is_dir())
-                .collect::<Vec<PathBuf>>();
-
+        if !self.items_calculated {
+            // `file_type()` avoids a `stat()` per entry; only symlinks need one.
+            // a missing/unreadable directory simply yields an empty list.
+            self.items = fs::read_dir(&self.path)
+                .map(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| match entry.file_type() {
+                            Ok(ft) if ft.is_dir() => true,
+                            Ok(ft) if ft.is_symlink() => entry.path().is_dir(),
+                            _ => false,
+                        })
+                        .map(|entry| entry.path())
+                        .collect()
+                })
+                .unwrap_or_default();
             self.items_calculated = true;
-            self.items = repo_list;
-        } else {
-            self.known_to_be_empty();
+            self.items_sorted = false;
         }
         &self.items
     }
 
     // number of bare git repos
     fn number_of_items(&mut self) -> usize {
-        if let Some(items_count) = &self.number_of_items {
-            return *items_count;
+        if let Some(items_count) = self.number_of_items {
+            return items_count;
         }
 
         let count = self.items().len();
@@ -139,7 +131,10 @@ impl Cache for GitRepoCache {
 impl GitRepoCache {
     pub(crate) fn items_sorted(&mut self) -> &[PathBuf] {
         let _ = self.items(); // prime cache
-        self.items.sort();
+        if !self.items_sorted {
+            self.items.sort_unstable(); // paths are unique, stability is useless
+            self.items_sorted = true;
+        }
         &self.items
     }
 }

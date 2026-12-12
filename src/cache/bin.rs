@@ -10,9 +10,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::cache::caches::Cache;
-
-use rayon::iter::*;
+use crate::cache::caches::{std_entry_file_len, Cache};
 
 pub(crate) struct BinaryCache {
     path: PathBuf,
@@ -26,13 +24,32 @@ impl BinaryCache {
     pub(crate) fn number_of_files(&mut self) -> usize {
         if let Some(number_of_files) = self.number_of_files {
             number_of_files
-        } else if self.path_exists() {
-            let count = self.files().len();
-            self.number_of_files = Some(count);
-            count
         } else {
-            0
+            // prime the cache; this sets number_of_files
+            self.files().len()
         }
+    }
+
+    /// single pass over the bin directory: fills the file list, the file count
+    /// and the total size together (one `stat()` per file, via the already
+    /// known `file_type()`). a missing/unreadable directory or an entry that
+    /// vanished in the meantime (concurrent `cargo install`) counts as empty
+    /// instead of panicking.
+    fn scan(&mut self) {
+        let mut files = Vec::new();
+        let mut size = 0_u64;
+        if let Ok(entries) = fs::read_dir(&self.path) {
+            for entry in entries.filter_map(Result::ok) {
+                if let Some(len) = std_entry_file_len(&entry) {
+                    size += len;
+                    files.push(entry.path());
+                }
+            }
+        }
+        self.number_of_files = Some(files.len());
+        self.total_size = Some(size);
+        self.files = files;
+        self.files_calculated = true;
     }
 }
 
@@ -47,61 +64,27 @@ impl Cache for BinaryCache {
             files: Vec::new(),
         }
     }
-    fn path(&self) -> &PathBuf {
-        &self.path
-    }
-
     fn invalidate(&mut self) {
         self.number_of_files = None;
         self.total_size = None;
         self.files_calculated = false;
-    }
-
-    fn known_to_be_empty(&mut self) {
-        self.total_size = Some(0);
-        self.files = Vec::new();
-        self.files_calculated = true;
+        // keep the allocation for the next scan
+        self.files.clear();
     }
 
     fn total_size(&mut self) -> u64 {
-        if let Some(total_size) = self.total_size {
-            total_size
-        } else if self.path().is_dir() {
-            let total_size = self
-                .files()
-                .par_iter()
-                .map(|f| {
-                    fs::metadata(f)
-                        .unwrap_or_else(|_| panic!("Failed to get size of file: '{f:?}'"))
-                        .len()
-                })
-                .sum();
-            self.total_size = Some(total_size);
-            total_size
-        } else {
-            self.known_to_be_empty();
-            0
+        if self.total_size.is_none() {
+            // scan() computes the size in the same pass as the file list
+            let _ = self.files();
         }
+        self.total_size.unwrap_or(0)
     }
 
     fn files(&mut self) -> &[PathBuf] {
-        if self.files_calculated {
-            // do nothing and return
-        } else {
-            self.files = fs::read_dir(self.path())
-                .unwrap_or_else(|_| panic!("Failed to read directory: '{:?}'", &self.path))
-                .map(|f| f.unwrap().path())
-                .filter(|f| f.is_file())
-                .collect::<Vec<PathBuf>>();
-            self.files_calculated = true;
+        if !self.files_calculated {
+            self.scan();
         }
         &self.files
-    }
-
-    fn files_sorted(&mut self) -> &[PathBuf] {
-        let _ = self.files(); // prime cache
-        self.files.sort();
-        self.files()
     }
 
     fn items(&mut self) -> &[PathBuf] {

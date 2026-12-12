@@ -446,13 +446,13 @@ pub(crate) fn components_from_groups(input: Option<&str>) -> Result<Vec<Componen
 
 /// get the total size of a directory or a file
 pub(crate) fn size_of_path(path: &Path) -> u64 {
-    // if the path is a directory, use cumulative_dir_size
-    if path.is_dir() {
-        cumulative_dir_size(path).dir_size
-    } else {
-        // a file that vanished in the meantime (e.g. concurrent cargo build) counts as 0
-        // instead of crashing the whole program
-        fs::metadata(path).map_or(0, |m| m.len())
+    // one single `stat()` decides between "walk the directory" and "plain file";
+    // a path that vanished in the meantime (e.g. concurrent cargo build) counts
+    // as 0 instead of crashing the whole program
+    match fs::metadata(path) {
+        Ok(md) if md.is_dir() => cumulative_dir_size(path).dir_size,
+        Ok(md) => md.len(),
+        Err(_) => 0,
     }
 }
 
@@ -467,15 +467,27 @@ fn entry_len(entry: &walkdir::DirEntry) -> Option<u64> {
     }
 }
 
-/// sum of the sizes of everything below (and including) `root`, sequentially
-fn walk_size(root: &Path) -> u64 {
-    WalkDir::new(root)
+/// sum of the sizes of everything below (and including) `root`, sequentially,
+/// plus the number of entries directly below `root` (depth 1 in this walk,
+/// i.e. depth 2 seen from the parent directory that `cumulative_dir_size`
+/// was called on). counting them here avoids a second walk over the top
+/// levels of the tree just to count files.
+fn walk_size_and_child_count(root: &Path) -> (u64, u64) {
+    let mut size = 0_u64;
+    let mut child_count = 0_u64;
+    for entry in WalkDir::new(root)
         .follow_root_links(false)
         .into_iter()
-        // entries that vanish or become unreadable while we walk (#43) are simply skipped
         .filter_map(Result::ok)
-        .filter_map(|entry| entry_len(&entry))
-        .sum()
+    {
+        // entries that vanish or become unreadable while we walk (#43) still
+        // count as entries, they just contribute no size
+        if entry.depth() == 1 {
+            child_count += 1;
+        }
+        size += entry_len(&entry).unwrap_or(0);
+    }
+    (size, child_count)
 }
 
 /// get the total size and number of files of a directory
@@ -502,21 +514,29 @@ pub(crate) fn cumulative_dir_size(dir: &Path) -> DirInfo {
     // (the old code collected every path first and then called exists(), exists() and
     // metadata() on each of them: three stat() calls per file plus a huge temporary Vec)
     let root_len = fs::metadata(dir).map_or(0, |m| m.len());
-    let children_size: u64 = children.par_iter().map(|child| walk_size(child)).sum();
+    let (children_size, depth2_count) = children
+        .par_iter()
+        .map(|child| walk_size_and_child_count(child))
+        .reduce(
+            || (0, 0),
+            |(size_a, count_a), (size_b, count_b)| (size_a + size_b, count_a + count_b),
+        );
     let dir_size = root_len + children_size;
 
     // for the file number, we don't want the actual number of files but only the number of
-    // files in the current directory, limit search depth
-    let file_number = if dir.to_string_lossy().contains("registry") {
-        WalkDir::new(dir)
-            .max_depth(2)
-            .min_depth(2)
-            .into_iter()
-            .filter_map(Result::ok)
-            .count()
+    // files in the current directory, limit search depth.
+    // this was counted during the walk above (entries at depth 2), so no second
+    // walk over the top two levels is needed anymore. the check itself looks at
+    // the path components instead of scanning the whole lossy path string.
+    let is_registry_dir = dir
+        .components()
+        .any(|c| c.as_os_str().to_str() == Some("registry"));
+    #[allow(clippy::cast_possible_truncation)]
+    let file_number = if is_registry_dir {
+        depth2_count
     } else {
-        children.len()
-    } as u64;
+        children.len() as u64
+    };
 
     DirInfo {
         dir_size,
