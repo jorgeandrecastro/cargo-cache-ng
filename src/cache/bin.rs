@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::cache::caches::{std_entry_file_len, Cache};
+use crate::cache::caches::{Cache, std_entry_file_len};
 
 pub(crate) struct BinaryCache {
     path: PathBuf,

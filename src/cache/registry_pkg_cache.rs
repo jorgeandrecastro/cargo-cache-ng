@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::cache::caches::{get_cache_name, registry_dirs, RegistrySubCache, RegistrySuperCache};
+use crate::cache::caches::{RegistrySubCache, RegistrySuperCache, get_cache_name, registry_dirs};
 
 use rayon::prelude::*;
 
@@ -195,7 +195,11 @@ impl RegistrySuperCache for RegistryPkgCaches {
 
     fn files(&mut self) -> Vec<PathBuf> {
         // prime all subcaches first so the result can be allocated exactly once
-        let total: usize = self.caches.iter_mut().map(|cache| cache.files().len()).sum();
+        let total: usize = self
+            .caches
+            .iter_mut()
+            .map(|cache| cache.files().len())
+            .sum();
         let mut all_files = Vec::with_capacity(total);
         for cache in &mut self.caches {
             // copy straight from the slice, no intermediate Vec

@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 
 use crate::cache::caches::Cache;
 use crate::cache::*;
-use crate::tables::format_table;
 use crate::library::size_of_path;
-use crate::top_items::common::{dir_exists, file_name_lossy, FileDesc, Pair};
+use crate::tables::format_table;
+use crate::top_items::common::{FileDesc, Pair, dir_exists, file_name_lossy};
 
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use rayon::prelude::*;
 
 #[inline]
@@ -32,7 +32,7 @@ fn name_from_path(path: &Path) -> String {
     // dir: cargo-cache-16826c8e13331adc
     // skip the last element
     let mut all_but_last = dir.split('-').rev().skip(1).collect::<Vec<_>>(); //  cannot .rev() again, need to collect again
-                                                                             // vec: cache cargo
+    // vec: cache cargo
     all_but_last.reverse();
     // vec: cargo cache
     all_but_last.join("-")
@@ -515,8 +515,8 @@ mod top_crates_git_checkouts {
 #[cfg(all(test, feature = "bench"))]
 mod benchmarks {
     use super::*;
-    use crate::test::black_box;
     use crate::test::Bencher;
+    use crate::test::black_box;
 
     #[bench]
     fn bench_few(b: &mut Bencher) {

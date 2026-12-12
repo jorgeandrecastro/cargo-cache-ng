@@ -133,7 +133,7 @@ pub(crate) fn walkdir_entry_file_len(entry: &walkdir::DirEntry) -> Option<u64> {
     } else if file_type.is_symlink() {
         fs::metadata(entry.path())
             .ok()
-            .filter(|m| m.is_file())
+            .filter(fs::Metadata::is_file)
             .map(|m| m.len())
     } else {
         None
@@ -148,7 +148,7 @@ pub(crate) fn std_entry_file_len(entry: &fs::DirEntry) -> Option<u64> {
     } else if file_type.is_symlink() {
         fs::metadata(entry.path())
             .ok()
-            .filter(|m| m.is_file())
+            .filter(fs::Metadata::is_file)
             .map(|m| m.len())
     } else {
         None
@@ -199,8 +199,14 @@ mod libtests {
             "github.com"
         );
         // a name without a hash suffix is returned unchanged (not empty)
-        assert_eq!(get_cache_name(Path::new("registry/index/my-registry")), "my");
-        assert_eq!(get_cache_name(Path::new("registry/index/plainname")), "plainname");
+        assert_eq!(
+            get_cache_name(Path::new("registry/index/my-registry")),
+            "my"
+        );
+        assert_eq!(
+            get_cache_name(Path::new("registry/index/plainname")),
+            "plainname"
+        );
         // no file name at all
         assert_eq!(get_cache_name(Path::new("/")), "");
     }

@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 
 use crate::cache::caches::RegistrySuperCache;
 use crate::cache::*;
-use crate::tables::format_table;
 use crate::library::size_of_path;
-use crate::top_items::common::{dir_exists, file_name_lossy, FileDesc, Pair};
+use crate::tables::format_table;
+use crate::top_items::common::{FileDesc, Pair, dir_exists, file_name_lossy};
 
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use rayon::prelude::*;
 
 #[inline]
@@ -502,8 +502,8 @@ mod top_crates_registry_sources {
 #[cfg(all(test, feature = "bench"))]
 mod benchmarks {
     use super::*;
-    use crate::test::black_box;
     use crate::test::Bencher;
+    use crate::test::black_box;
 
     #[bench]
     fn bench_few(b: &mut Bencher) {

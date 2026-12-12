@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 
 use crate::cache::caches::{
-    get_cache_name, registry_dirs, walkdir_entry_file_len, RegistrySubCache, RegistrySuperCache,
+    RegistrySubCache, RegistrySuperCache, get_cache_name, registry_dirs, walkdir_entry_file_len,
 };
 
 use rayon::prelude::*;
@@ -44,10 +44,7 @@ impl RegistryIndex {
         let mut files = Vec::new();
         let mut size = 0_u64;
         // walk the path directly instead of allocating via `display().to_string()`
-        for entry in WalkDir::new(&self.path)
-            .into_iter()
-            .filter_map(Result::ok)
-        {
+        for entry in WalkDir::new(&self.path).into_iter().filter_map(Result::ok) {
             size += walkdir_entry_file_len(&entry).unwrap_or(0);
             files.push(entry.into_path());
         }
@@ -206,7 +203,11 @@ impl RegistrySuperCache for RegistryIndicesCache {
 
     fn files(&mut self) -> Vec<PathBuf> {
         // prime all subcaches first so the result can be allocated exactly once
-        let total: usize = self.indices.iter_mut().map(|index| index.files().len()).sum();
+        let total: usize = self
+            .indices
+            .iter_mut()
+            .map(|index| index.files().len())
+            .sum();
         let mut all_files = Vec::with_capacity(total);
         for index in &mut self.indices {
             // copy straight from the slice, no intermediate Vec per index
@@ -286,7 +287,11 @@ mod libtests {
         let index_root = tmp.path().join("index");
         let idx = index_root.join("github.com-1ecc6299db9ec823");
         fs::create_dir_all(idx.join("ab").join("cd")).unwrap();
-        fs::write(idx.join("ab").join("cd").join("some-crate"), vec![0_u8; 1000]).unwrap();
+        fs::write(
+            idx.join("ab").join("cd").join("some-crate"),
+            vec![0_u8; 1000],
+        )
+        .unwrap();
         fs::write(idx.join("config.json"), vec![0_u8; 10]).unwrap();
 
         let mut caches = RegistryIndicesCache::new(index_root);

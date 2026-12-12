@@ -14,7 +14,7 @@ use crate::cache::caches::{Cache, RegistrySuperCache};
 use crate::cache::*;
 use crate::library::*;
 
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 
 /// dry run message setting
 pub(crate) enum DryRunMessage<'a> {

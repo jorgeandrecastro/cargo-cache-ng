@@ -10,8 +10,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::cache::caches::{walkdir_entry_file_len, Cache};
+use crate::cache::caches::{Cache, walkdir_entry_file_len};
 
+use rayon::prelude::*;
 use walkdir::WalkDir;
 
 pub(crate) struct GitRepoCache {
@@ -25,22 +26,40 @@ pub(crate) struct GitRepoCache {
     number_of_items: Option<usize>,
 }
 
+/// walks one bare repo and returns (all files, total size of those files).
+/// the size comes from the metadata walkdir already has, so no second
+/// `stat()` pass is needed.
+fn scan_repo(root: &std::path::Path) -> (Vec<PathBuf>, u64) {
+    let mut files = Vec::new();
+    let mut size = 0_u64;
+    for entry in WalkDir::new(root).into_iter().filter_map(Result::ok) {
+        if let Some(len) = walkdir_entry_file_len(&entry) {
+            size += len;
+            files.push(entry.into_path());
+        }
+    }
+    (files, size)
+}
+
 impl GitRepoCache {
-    /// single pass over the git-db directory: fills the file list and the
-    /// total size together (one `stat()` per file). unreadable or vanished
-    /// entries (concurrent `cargo` activity) are skipped instead of panicking.
+    /// single pass over the bare repos: fills the file list and the total
+    /// size together (one `stat()` per file, repos walked in parallel).
+    /// only files inside a repo directory count towards the size; stray
+    /// files directly in `git/db` are ignored, as before. unreadable or
+    /// vanished entries (concurrent `cargo` activity) are skipped instead
+    /// of panicking.
     fn scan_files(&mut self) {
-        let mut files = Vec::new();
+        // clone the (few) item paths so the scans below can borrow freely
+        let repos: Vec<PathBuf> = self.items().to_vec();
+        let results: Vec<(Vec<PathBuf>, u64)> =
+            repos.par_iter().map(|repo| scan_repo(repo)).collect();
+
+        let total_files: usize = results.iter().map(|(f, _)| f.len()).sum();
+        let mut files = Vec::with_capacity(total_files);
         let mut size = 0_u64;
-        // walk the path directly instead of allocating via `display().to_string()`
-        for entry in WalkDir::new(&self.path)
-            .into_iter()
-            .filter_map(Result::ok)
-        {
-            if let Some(len) = walkdir_entry_file_len(&entry) {
-                size += len;
-                files.push(entry.into_path());
-            }
+        for (f, s) in results {
+            files.extend(f);
+            size += s;
         }
         self.total_size = Some(size);
         self.files = files;
@@ -142,7 +161,11 @@ mod libtests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("db");
         stdfs::create_dir_all(root.join("repo").join("objects")).unwrap();
-        stdfs::write(root.join("repo").join("objects").join("pack"), vec![0_u8; 42]).unwrap();
+        stdfs::write(
+            root.join("repo").join("objects").join("pack"),
+            vec![0_u8; 42],
+        )
+        .unwrap();
 
         let mut cache = GitRepoCache::new(root.clone());
         assert_eq!(cache.files().len(), 1);
@@ -153,6 +176,9 @@ mod libtests {
         assert_eq!(cache.files().len(), 1);
         assert_eq!(cache.total_size(), 42);
 
+        // a stray file directly in git/db is not part of any bare repo and
+        // must be ignored by the size accounting (spurious-files behaviour)
+        stdfs::write(root.join("stray"), vec![0_u8; 7]).unwrap();
         cache.invalidate();
         assert_eq!(cache.files().len(), 2);
         assert_eq!(cache.total_size(), 43);

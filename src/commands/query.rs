@@ -12,10 +12,10 @@ use std::path::Path;
 
 use crate::cache::caches::{Cache, RegistrySuperCache};
 use crate::cache::*;
-use crate::library::{size_of_path, Error};
+use crate::library::{Error, size_of_path};
 
 use clap::ArgMatches;
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use regex::Regex;
 
 #[derive(Debug)]

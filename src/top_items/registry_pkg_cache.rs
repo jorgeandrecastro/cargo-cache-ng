@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use crate::cache::caches::RegistrySuperCache;
 use crate::cache::registry_pkg_cache;
 use crate::tables::format_table;
-use crate::top_items::common::{dir_exists, file_name_lossy, FileDesc, Pair};
+use crate::top_items::common::{FileDesc, Pair, dir_exists, file_name_lossy};
 
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use rayon::prelude::*;
 
 #[inline]
@@ -26,7 +26,7 @@ fn name_from_path(path: &Path) -> String {
     // last_item: xz2-0.1.4.crate
     let mut v = last_item.split('-').collect::<Vec<_>>();
     let _ = v.pop(); // remove everything after last "-"
-                     // xz2
+    // xz2
     v.join("-") // rejoin remaining elements with "-"
 }
 
@@ -97,7 +97,7 @@ fn stats_from_file_desc_list(file_descs: Vec<FileDesc>) -> Vec<RgchInfo> {
     let mut regcacheinfo: RgchInfo = RgchInfo::new(&PathBuf::from("ERROR 1/err1"), 0, 0);
     let mut counter: u32 = 0; // how many of a crate do we have
     let mut total_size: u64 = 0; // total size of these crates
-                                 // iterate over the files
+    // iterate over the files
     let mut iter = file_descs.into_iter();
 
     let mut state = Pair {
@@ -250,7 +250,7 @@ mod top_crates_registry_pkg_cache {
     #[test]
     fn name_from_pb_cargo_cache() {
         let path = PathBuf::from(
-            "/home/matthias/.cargo/registry/cache/github.com-1ecc6299db9ec823/cargo-cache-0.1.1.crate"
+            "/home/matthias/.cargo/registry/cache/github.com-1ecc6299db9ec823/cargo-cache-0.1.1.crate",
         );
         let name = name_from_path(&path);
         assert_eq!(name, "cargo-cache");
@@ -258,8 +258,9 @@ mod top_crates_registry_pkg_cache {
 
     #[test]
     fn name_from_pb_alacritty() {
-        let path =
-            PathBuf::from("/home/matthias/.cargo/registry/cache/github.com-1ecc6299db9ec823/alacritty-0.0.1.crate");
+        let path = PathBuf::from(
+            "/home/matthias/.cargo/registry/cache/github.com-1ecc6299db9ec823/alacritty-0.0.1.crate",
+        );
         let name = name_from_path(&path);
         assert_eq!(name, "alacritty");
     }
@@ -503,8 +504,8 @@ mod top_crates_registry_pkg_cache {
 #[cfg(all(test, feature = "bench"))]
 mod benchmarks {
     use super::*;
-    use crate::test::black_box;
     use crate::test::Bencher;
+    use crate::test::black_box;
 
     #[bench]
     fn bench_few(b: &mut Bencher) {

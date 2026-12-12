@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use crate::cache::caches::Cache;
 
+use rayon::prelude::*;
 use walkdir::WalkDir;
 
 pub(crate) struct GitCheckoutCache {
@@ -36,23 +37,42 @@ impl GitCheckoutCache {
         }
     }
 
-    /// single pass over the checkouts directory: fills the file list and the
-    /// total size together (one `stat()` per entry). unreadable or vanished
-    /// entries (concurrent `cargo` activity) are skipped instead of panicking.
-    /// as before, every existing entry counts towards the size (files and
-    /// directories alike, symlinks resolved).
-    fn scan_files(&mut self) {
+    /// walks one checkout and returns (all entries, total size of those
+    /// entries). as before, every existing entry counts towards the size
+    /// (files and directories alike, symlinks resolved).
+    fn scan_checkout(root: &std::path::Path) -> (Vec<PathBuf>, u64) {
         let mut files = Vec::new();
         let mut size = 0_u64;
         // walk the path directly instead of allocating via `display().to_string()`
-        for entry in WalkDir::new(&self.path)
-            .into_iter()
-            .filter_map(Result::ok)
-        {
+        for entry in WalkDir::new(root).into_iter().filter_map(Result::ok) {
             if let Ok(md) = fs::metadata(entry.path()) {
                 size += md.len();
                 files.push(entry.into_path());
             }
+        }
+        (files, size)
+    }
+
+    /// single pass over the checkouts: fills the file list and the total
+    /// size together (one `stat()` per entry, checkouts walked in parallel).
+    /// only entries inside a checkout directory count towards the size;
+    /// stray files directly in `git/checkouts` are ignored, as before.
+    /// unreadable or vanished entries (concurrent `cargo` activity) are
+    /// skipped instead of panicking.
+    fn scan_files(&mut self) {
+        // clone the (few) item paths so the scans below can borrow freely
+        let checkouts: Vec<PathBuf> = self.items().to_vec();
+        let results: Vec<(Vec<PathBuf>, u64)> = checkouts
+            .par_iter()
+            .map(|checkout| Self::scan_checkout(checkout))
+            .collect();
+
+        let total_files: usize = results.iter().map(|(f, _)| f.len()).sum();
+        let mut files = Vec::with_capacity(total_files);
+        let mut size = 0_u64;
+        for (f, s) in results {
+            files.extend(f);
+            size += s;
         }
         self.total_size = Some(size);
         self.files = files;

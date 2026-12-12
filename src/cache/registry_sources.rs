@@ -11,14 +11,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::cache::caches::{
-    get_cache_name, registry_dirs, walkdir_entry_file_len, RegistrySubCache, RegistrySuperCache,
+    RegistrySubCache, RegistrySuperCache, get_cache_name, registry_dirs, walkdir_entry_file_len,
 };
 
 use rayon::prelude::*;
 use walkdir::WalkDir;
 
 /// walks one directory tree and returns (all files, total size of those files).
-/// the size comes from the metadata walkdir already has, so no second stat() pass is needed.
+/// the size comes from the metadata walkdir already has, so no second `stat()` pass is needed.
 fn scan_dir(root: &Path) -> (Vec<PathBuf>, u64) {
     let mut files = Vec::new();
     let mut size = 0_u64;
@@ -236,7 +236,11 @@ impl RegistrySuperCache for RegistrySourceCaches {
 
     fn files(&mut self) -> Vec<PathBuf> {
         // prime all subcaches first so the result can be allocated exactly once
-        let total: usize = self.caches.iter_mut().map(|cache| cache.files().len()).sum();
+        let total: usize = self
+            .caches
+            .iter_mut()
+            .map(|cache| cache.files().len())
+            .sum();
         let mut all_files = Vec::with_capacity(total);
         for cache in &mut self.caches {
             // copy straight from the slice, no intermediate Vec

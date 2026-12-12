@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 
 use crate::cache::caches::Cache;
 use crate::cache::*;
-use crate::tables::format_table;
 use crate::library::size_of_path;
-use crate::top_items::common::{dir_exists, file_name_lossy, FileDesc, Pair};
+use crate::tables::format_table;
+use crate::top_items::common::{FileDesc, Pair, dir_exists, file_name_lossy};
 
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use rayon::prelude::*;
 
 #[inline]
@@ -27,7 +27,7 @@ fn name_from_path(path: &Path) -> String {
     // filename: yaml-rust-07c50cf5815b3a80
     let mut crate_name = filename.split('-').collect::<Vec<&str>>();
     let _ = crate_name.pop(); // remove the last item
-                              // crate_name: [yaml rust]
+    // crate_name: [yaml rust]
     crate_name.join("-")
 }
 
@@ -503,8 +503,8 @@ mod top_crates_git_repos_bare {
 #[cfg(all(test, feature = "bench"))]
 mod benchmarks {
     use super::*;
-    use crate::test::black_box;
     use crate::test::Bencher;
+    use crate::test::black_box;
 
     #[bench]
     fn bench_few(b: &mut Bencher) {
