@@ -34,11 +34,11 @@ jobs:
         include:
           - build: linux-msrv-release
             os: ubuntu-latest
-            toolchain: 1.85
+            toolchain: 1.95
             release: true
           - build: linux-msrv-debug
             os: ubuntu-latest
-            toolchain: 1.85
+            toolchain: 1.95
             debug: true
 
           - build: linux-nightly-release

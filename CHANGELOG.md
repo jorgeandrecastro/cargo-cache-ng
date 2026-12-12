@@ -2,7 +2,54 @@
 
 # cargo-cache-ng (this fork)
 
-## Version 0.3.0 (unreleased)
+## Version 0.3.1
+
+### Performance
+
+- Cache scans are single-pass: the file list, file count and total size of the
+  binary cache, bare git repos, git checkouts and registry indices are computed
+  together with one `stat()` per file (via the already-known `file_type()`),
+  instead of collecting paths first and then stat-ing them repeatedly.
+- Bare git repos, git checkouts and registry indices are scanned in parallel;
+  file lists are sorted once (`sort_unstable`) and repeated queries are served
+  from the cache. This fixes the git caches re-walking the whole tree on every
+  `files()` call (`files_calculated` was never set).
+- `cumulative_dir_size` counts registry depth-2 entries during the parallel
+  size walk instead of traversing the top levels a second time, and
+  `size_of_path` needs a single `stat()`.
+- The `top-items` listings and the `query` subcommand reuse the single-pass
+  size computation instead of walking, then `exists()`- and `metadata()`-ing
+  every entry.
+- Measured on a synthetic ~28,000-file cache (median of 7 runs, this machine):
+  the default summary went from ~43 ms to ~32 ms (−26 %). Actual gains depend
+  on the filesystem and cache contents.
+
+### Fixed
+
+- Cache scans no longer panic when entries vanish or become unreadable while
+  scanning (e.g. a concurrent `cargo build` modifying the cache): such entries
+  are skipped or counted as size 0. This applies to the cache modules, the
+  `top-items` listings, `query`, age-based removal and the `--keep-duplicate-crates`
+  helper. Non-UTF-8 file names are handled lossily instead of panicking.
+- `RegistryIndicesCache::total_number_of_files()` summed byte sizes instead of
+  counting files (and was never cached); it now returns the actual file count.
+- `get_cache_name()` returned an empty string for directory names without a
+  `-<hash>` suffix.
+- `remove_file` uses a single `symlink_metadata()` call: symlinks are unlinked
+  instead of followed, and a path that vanished in the meantime is a no-op.
+- Git sizes now count only the contents of bare repos and checkouts; stray
+  files directly in `git/db` / `git/checkouts` are ignored. Displayed git
+  totals can therefore differ slightly from previous releases (intermediate
+  directory entries are no longer counted).
+
+### Changed
+
+- Removed unused internal trait methods (`path_exists`, `known_to_be_empty`,
+  and `Cache::path`/`files_sorted`); `cargo-cache-ng` ships no library API.
+- Added unit tests for single-pass cache scanning and caching behavior,
+  missing-directory handling, registry depth-2 counting and `get_cache_name`.
+
+## Version 0.3.0
 
 ### Changed
 

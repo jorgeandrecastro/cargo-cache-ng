@@ -18,36 +18,57 @@ The program inspects the Cargo directory (`~/.cargo/` or `$CARGO_HOME`) and can 
 
 Updates are being applied progressively. Some parts inherited from the original project may still use older APIs or dependencies.
 
-## What's planned for 0.3.0
+## What's new in 0.3.1
 
-The following changes are in development; the package version is still 0.2.0.
+- **Faster scans**: cache sizes, file lists and counts are computed in a single pass with one `stat()` per file, and bare repos, git checkouts and registry indices are scanned in parallel. On a synthetic ~28,000-file cache the default summary is ~26% faster (median; gains depend on the filesystem and cache).
+- **More robust**: scans no longer abort if Cargo modifies the cache concurrently — entries that vanish or become unreadable mid-scan are skipped instead of panicking.
+- **Git sizes**: only the contents of bare repos and checkouts are counted now; stray files directly in `git/db` are ignored, so displayed git totals can differ slightly from 0.3.0.
 
-- `trim` calculates item sizes and timestamps in one scan, selects items deterministically, and removes selected items in parallel. Dry-run messages remain sequential.
-- `trim` uses the more recent of access and modification times when both are available. This can change which items are removed, particularly on `relatime` or `noatime` filesystems.
-- Registry discovery and per-registry summaries use fewer repeated operations, with deterministic registry ordering.
-- Version output is consistent across `cargo-cache -V`, `cargo cache -V`, `--version`, and the `version` subcommand.
-- Tests now accommodate current Cargo metadata files, changing registry directory names and dependency versions, and Clap 4 help output.
+See [CHANGELOG.md](CHANGELOG.md) for the full list, including the 0.3.0 changes (`trim` single-scan selection, deterministic registry summaries, consistent version output).
 
-Performance improvements depend on the cache and filesystem; they have not been benchmarked here.
+## Roadmap
 
+Planned directions for the fork, grouped by horizon. Items may move between
+releases; this is a planning list, not a date commitment.
 
-See [CHANGELOG.md](CHANGELOG.md) for the full list.
+### Next releases (0.3.x)
+
+- [ ] Remove the remaining `panic!`/`unwrap()` crash paths outside the cache core (`clean-unref` path parsing, `toolchain` and `local` subcommands), so unexpected cache contents never abort a run.
+- [ ] Add reproducible performance benchmarks (the `bench` feature exists but produces no recorded baselines) and a synthetic large-cache timing check to catch regressions.
+- [ ] Review and validate the `ci-autoclean` feature before recommending it for production CI pipelines.
+- [ ] Keep dependencies, edition and MSRV current (MSRV is now 1.95); run `cargo audit` regularly.
+
+### Later (0.4.x)
+
+- [ ] Finish unifying size accounting: the `top-items`/`query` listings still walk some trees on their own; align them with the single-pass cache scans and use one counting semantics everywhere (which entry kinds count towards a size).
+- [ ] Continue splitting the `main.rs`/`cli.rs` monoliths and simplifying the internal cache traits.
+- [ ] Track Cargo cache layout changes (sparse index, `.global-cache`) in fixtures and tests as upstream evolves.
+
+### Under consideration
+
+- [ ] A stable machine-readable output option (e.g. JSON) for scripting and CI reporting.
+- [ ] Evaluate additional parallel-walk strategies for very large or network filesystems, based on benchmark results.
 
 ## Project structure
 
 ```text
 cargo-cache-ng/
 ├── src/
-│   ├── cache/
-│   ├── commands/
-│   ├── top_items/
+│   ├── cache/          scans and size accounting for each cache component
+│   ├── commands/       subcommands (query, trim, local, sccache, toolchains)
+│   ├── top_items/      "largest items" listings
 │   ├── build.rs
 │   ├── clean_unref.rs
 │   ├── cli.rs
+│   ├── date.rs
 │   ├── dirsizes.rs
+│   ├── git.rs
 │   ├── library.rs
 │   ├── main.rs
 │   ├── remove.rs
+│   ├── tables.rs
+│   ├── top_items_summary.rs
+│   ├── verify.rs
 │   └── test_helpers.rs
 ├── data/
 ├── utils/
@@ -75,11 +96,12 @@ cargo-cache-ng/
 - remove crates not referenced by a `Cargo.toml`;
 - verify extracted crate sources;
 - trim the cache to a maximum size;
+- tolerate concurrent Cargo activity (entries vanishing mid-scan are skipped, not fatal);
 - support `$CARGO_HOME` and custom locations.
 
 ## Installation from this fork
 
-The minimum supported Rust version (MSRV) is **1.85**.
+The minimum supported Rust version (MSRV) is **1.95**.
 
 With a working Rust toolchain:
 
