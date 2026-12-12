@@ -14,7 +14,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use chrono::prelude::*;
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use walkdir::WalkDir;
 
 use crate::library;

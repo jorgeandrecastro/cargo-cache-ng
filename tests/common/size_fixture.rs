@@ -1,4 +1,4 @@
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use walkdir::WalkDir;
@@ -31,7 +31,9 @@ pub(crate) fn assert_summary_line(output: &str, label: &str, size: u64) {
     let displayed_size = line.trim_start().strip_prefix(label).unwrap().trim();
     assert_eq!(
         displayed_size.split_whitespace().collect::<Vec<_>>(),
-        size.format_size(DECIMAL).split_whitespace().collect::<Vec<_>>(),
+        size.format_size(DECIMAL)
+            .split_whitespace()
+            .collect::<Vec<_>>(),
         "{line}"
     );
 }
@@ -70,6 +72,9 @@ pub(crate) fn setup() -> (tempfile::TempDir, PathBuf, Vec<String>) {
         .map(|package| format!("{}-{}", package.name, package.version))
         .collect();
     expected_sources.sort();
-    assert!(!expected_sources.is_empty(), "fixture has no registry packages");
+    assert!(
+        !expected_sources.is_empty(),
+        "fixture has no registry packages"
+    );
     (temp_dir, cargo_home, expected_sources)
 }

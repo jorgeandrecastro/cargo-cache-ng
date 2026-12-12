@@ -19,7 +19,7 @@ use crate::cache::*;
 use crate::library::*;
 use crate::remove::*;
 
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use rayon::prelude::*;
 use walkdir::WalkDir;
 

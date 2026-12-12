@@ -84,7 +84,11 @@ git-fetch-with-cli = true
     );
     let registries = String::from_utf8(registries.stdout).unwrap();
     let sections: Vec<_> = registries.split("  Registry: ").skip(1).collect();
-    assert_eq!(sections.len(), 2, "unexpected registry output:\n{registries}");
+    assert_eq!(
+        sections.len(),
+        2,
+        "unexpected registry output:\n{registries}"
+    );
     for registry in ["dl.cloudsmith.io", "index.crates.io"] {
         let section = sections
             .iter()

@@ -8,12 +8,12 @@
 // except according to those terms.
 
 use std::fs;
-use std::io::{stdout, Write};
+use std::io::{Write, stdout};
 use std::path::Path;
 use std::process::Command;
 use std::time::SystemTime;
 
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 
 use crate::library::Error;
 use crate::library::*;

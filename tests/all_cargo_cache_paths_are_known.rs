@@ -15,8 +15,16 @@ fn is_known_path(path: &Path) -> bool {
     let parts: Vec<_> = path.iter().map(|part| part.to_str().unwrap()).collect();
     match parts.as_slice() {
         [] => true,
-        [".crates.toml" | ".crates2.json" | ".global-cache" | ".package-cache"
-        | ".package-cache-mutate" | "bin" | "git" | "registry"] => true,
+        [
+            ".crates.toml"
+            | ".crates2.json"
+            | ".global-cache"
+            | ".package-cache"
+            | ".package-cache-mutate"
+            | "bin"
+            | "git"
+            | "registry",
+        ] => true,
         ["bin", name] => *name == format!("testcrate{}", std::env::consts::EXE_SUFFIX),
         ["git", "CACHEDIR.TAG" | "checkouts" | "db"] => true,
         ["git", "checkouts" | "db", name] => name
@@ -35,7 +43,11 @@ fn recognizes_cargo_metadata_files_without_accepting_unknown_paths() {
     for path in [".global-cache", ".package-cache", ".package-cache-mutate"] {
         assert!(is_known_path(Path::new(path)), "{path}");
     }
-    for path in [".package-cache-extra", "registry/unknown", "git/db/unexpected"] {
+    for path in [
+        ".package-cache-extra",
+        "registry/unknown",
+        "git/db/unexpected",
+    ] {
         assert!(!is_known_path(Path::new(path)), "{path}");
     }
 }

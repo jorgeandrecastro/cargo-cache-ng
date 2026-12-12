@@ -20,7 +20,7 @@ struct FileWithSize {
 
 // #113 'verify' incorrectly determines paths as missing due to different unicode representations.
 fn normalized(path: PathBuf) -> PathBuf {
-    use unicode_normalization::{is_nfkc, UnicodeNormalization};
+    use unicode_normalization::{UnicodeNormalization, is_nfkc};
     match path.to_str() {
         Some(path) if !is_nfkc(path) => path.chars().nfc().collect::<String>().into(),
         _ => path,
@@ -153,7 +153,7 @@ fn map_src_path_to_cache_path(src_path: &Path) -> PathBuf {
 
     dir.push(OsStr::new("cache"));
     dir.push(comp2); // github.com...
-                     // we need to add the .crate extension (path to the gzip archive)
+    // we need to add the .crate extension (path to the gzip archive)
     let mut comp1_with_crate_ext = comp1.to_os_string();
     comp1_with_crate_ext.push(".crate");
 

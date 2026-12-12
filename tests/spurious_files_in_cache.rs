@@ -7,10 +7,10 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
-#[path = "../src/test_helpers.rs"]
-mod test_helpers;
 #[path = "common/size_fixture.rs"]
 mod size_fixture;
+#[path = "../src/test_helpers.rs"]
+mod test_helpers;
 
 use size_fixture::{assert_summary_line, entries, file_size};
 use std::process::Command;
@@ -75,7 +75,11 @@ fn spurious_files_in_cache_test() {
     let source_size = file_size(&source_registry);
     let index_size = file_size(&index_registry);
     assert_summary_line(&output, "Total:", archive_size + source_size + index_size);
-    assert_summary_line(&output, "Registry:", archive_size + source_size + index_size);
+    assert_summary_line(
+        &output,
+        "Registry:",
+        archive_size + source_size + index_size,
+    );
     assert_summary_line(&output, "Registry index:", index_size);
     assert_summary_line(
         &output,

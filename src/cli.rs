@@ -10,7 +10,6 @@
 /// This file provides the command line interface of the cargo-cache crate
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
-
 /// cargo-cache can perform these operaitons, but only one at a time
 #[derive(Debug)]
 pub(crate) enum CargoCacheCommands<'a> {
@@ -108,13 +107,17 @@ pub(crate) fn clap_to_enum(config: &ArgMatches) -> CargoCacheCommands<'_> {
         let trim_dry_run = dry_run || trimconfig.get_flag("dry-run");
         CargoCacheCommands::Trim {
             dry_run: trim_dry_run,
-            trim_limit: trimconfig.get_one::<String>("trim_limit").map(String::as_str),
+            trim_limit: trimconfig
+                .get_one::<String>("trim_limit")
+                .map(String::as_str),
         } // take config trim_config.value_of("trim_limit")
     } else if let Some(clean_unref_config) = config.subcommand_matches("clean-unref") {
         let arg_dry_run = dry_run || clean_unref_config.get_flag("dry-run");
         CargoCacheCommands::CleanUnref {
             dry_run: arg_dry_run,
-            manifest_path: clean_unref_config.get_one::<String>("manifest-path").map(String::as_str),
+            manifest_path: clean_unref_config
+                .get_one::<String>("manifest-path")
+                .map(String::as_str),
         } // clean_unref_cfg.value_of("manifest-path"),
     } else if config.contains_id("top-cache-items") {
         let limit = config
@@ -171,8 +174,12 @@ pub(crate) fn clap_to_enum(config: &ArgMatches) -> CargoCacheCommands<'_> {
     {
         CargoCacheCommands::RemoveIfDate {
             dry_run,
-            arg_older: config.get_one::<String>("remove-if-younger-than").map(String::as_str),
-            arg_younger: config.get_one::<String>("remove-if-older-than").map(String::as_str),
+            arg_older: config
+                .get_one::<String>("remove-if-younger-than")
+                .map(String::as_str),
+            arg_younger: config
+                .get_one::<String>("remove-if-older-than")
+                .map(String::as_str),
             dirs: config.get_one::<String>("remove-dir").map(String::as_str),
         }
     } else if let Some(verify_cfg) = config.subcommand_matches("verify") {
@@ -195,9 +202,11 @@ pub(crate) fn clap_to_enum(config: &ArgMatches) -> CargoCacheCommands<'_> {
 /// generates the version info with what we have in the build.rs
 pub(crate) fn get_version() -> String {
     // Clap adds the executable name itself.
-    rustc_tools_util::get_version_info!()
-        .to_string()
-        .replacen(concat!(env!("CARGO_PKG_NAME"), " "), "", 1)
+    rustc_tools_util::get_version_info!().to_string().replacen(
+        concat!(env!("CARGO_PKG_NAME"), " "),
+        "",
+        1,
+    )
 }
 
 /// generates the clap config which is used to control the crate
@@ -486,8 +495,8 @@ pub(crate) fn gen_clap() -> ArgMatches {
 
 #[cfg(all(test, feature = "bench"))]
 mod benchmarks {
-    use crate::test::black_box;
     use crate::test::Bencher;
+    use crate::test::black_box;
     use crate::test_helpers::bin_path;
     use std::process::Command;
 

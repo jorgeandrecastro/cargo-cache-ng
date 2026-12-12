@@ -7,10 +7,10 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
-#[path = "../src/test_helpers.rs"]
-mod test_helpers;
 #[path = "common/size_fixture.rs"]
 mod size_fixture;
+#[path = "../src/test_helpers.rs"]
+mod test_helpers;
 
 use crate::test_helpers::bin_path;
 use size_fixture::{assert_summary_line, entries, file_size};
@@ -41,7 +41,11 @@ fn build_and_check_size_test() {
     );
     let output = String::from_utf8(output.stdout).unwrap();
     let count = expected_sources.len();
-    assert_summary_line(&output, &format!("{count} crate archives:"), file_size(&archives));
+    assert_summary_line(
+        &output,
+        &format!("{count} crate archives:"),
+        file_size(&archives),
+    );
     assert_summary_line(
         &output,
         &format!("{count} crate source checkouts:"),

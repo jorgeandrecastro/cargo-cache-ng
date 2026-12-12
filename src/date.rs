@@ -12,7 +12,7 @@ use crate::cache::*;
 use crate::library::*;
 use crate::remove::*;
 
-use chrono::{prelude::*, NaiveDateTime};
+use chrono::{NaiveDateTime, prelude::*};
 use regex::Regex;
 
 // remove cache items that are older than X or younger than Y (or between X and Y)
@@ -87,7 +87,7 @@ fn parse_date(date: &str) -> Result<NaiveDateTime, Error> {
                     return Err(Error::DateParseFailure(
                         format!("{}:{}:{}", split[0], split[1], split[2]),
                         "date".into(),
-                    ))
+                    ));
                 }
             }
         } else {

@@ -23,7 +23,7 @@ use crate::cache::*;
 use crate::library::*;
 use crate::tables::*;
 
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 
 /// Holds the sizes and the number of files of the components of the cargo cache
 // useful for saving a "snapshot" of the current state of the cache
@@ -872,8 +872,8 @@ Total:                          0  B
 #[cfg(all(test, feature = "bench"))]
 mod benchmarks {
     use super::*;
-    use crate::test::black_box;
     use crate::test::Bencher;
+    use crate::test::black_box;
     use std::path::PathBuf;
 
     #[bench]

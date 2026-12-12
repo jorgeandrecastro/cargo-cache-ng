@@ -137,18 +137,22 @@ fn test_clean_unref() {
         stdout.matches("would remove").count(),
         2
     );
-    assert!(regex::Regex::new("git.checkouts")
-        .unwrap()
-        .is_match(&stdout));
+    assert!(
+        regex::Regex::new("git.checkouts")
+            .unwrap()
+            .is_match(&stdout)
+    );
     // registry/src...
     // we remove the "registry/src" dir as a whole and can't do any more detailed path matching because of that
     assert!(regex::Regex::new("registry.src").unwrap().is_match(&stdout));
     // we should also see that size was reduced during the operation
     // should have something like:
     // Size changed from 59.95 MB to 59.96 MB (+14.95 kB, 0.02%)
-    assert!(regex::Regex::new(r#"Size changed from.*to.*.*MB"#)
-        .unwrap()
-        .is_match(&stdout));
+    assert!(
+        regex::Regex::new(r#"Size changed from.*to.*.*MB"#)
+            .unwrap()
+            .is_match(&stdout)
+    );
 
     // run cargo-cache, this should tell us that the cache is almost empty
     let cargo_cache = Command::new(bin_path())

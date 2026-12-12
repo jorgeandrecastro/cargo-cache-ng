@@ -30,7 +30,7 @@ use std::fs::read_dir;
 use std::path::{Path, PathBuf};
 
 use cargo_metadata::MetadataCommand;
-use humansize::{FormatSize, DECIMAL};
+use humansize::{DECIMAL, FormatSize};
 use walkdir::WalkDir;
 
 use crate::library;

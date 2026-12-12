@@ -17,7 +17,7 @@ use crate::cache::caches::{Cache, RegistrySuperCache};
 use crate::cache::*;
 use crate::dirsizes::DirSizes;
 
-use humansize::{FormatSize, FormatSizeI, DECIMAL};
+use humansize::{DECIMAL, FormatSize, FormatSizeI};
 use rayon::iter::*;
 use walkdir::WalkDir;
 
@@ -243,8 +243,10 @@ impl fmt::Display for Error {
             ),
 
             Self::NoSccacheDir => {
-                write!(f,
-                "Could not find sccache cache directory at ~/.cache/sccache or ${{SCCACHE_DIR}}")
+                write!(
+                    f,
+                    "Could not find sccache cache directory at ~/.cache/sccache or ${{SCCACHE_DIR}}"
+                )
             }
             Self::NoRustupHome => write!(f, "Failed to determine rustup home directory"),
             Self::TrimLimitUnitParseFailure(limit) => write!(
@@ -904,67 +906,81 @@ mod libtests {
         );
 
         let bins = iter.next().unwrap();
-        assert!(Regex::new(if cfg!(windows) {
-            r"binaries directory:.*\\cargo_home_cargo_cache_paths_print\\bin"
-        } else {
-            r"binaries directory:.*/cargo_home_cargo_cache_paths_print/bin"
-        })
-        .unwrap()
-        .is_match(bins));
+        assert!(
+            Regex::new(if cfg!(windows) {
+                r"binaries directory:.*\\cargo_home_cargo_cache_paths_print\\bin"
+            } else {
+                r"binaries directory:.*/cargo_home_cargo_cache_paths_print/bin"
+            })
+            .unwrap()
+            .is_match(bins)
+        );
 
         let registry = iter.next().unwrap();
-        assert!(Regex::new(if cfg!(windows) {
-            r"registry directory:.*\\cargo_home_cargo_cache_paths_print\\registry"
-        } else {
-            r"registry directory:.*/cargo_home_cargo_cache_paths_print/registry"
-        })
-        .unwrap()
-        .is_match(registry));
+        assert!(
+            Regex::new(if cfg!(windows) {
+                r"registry directory:.*\\cargo_home_cargo_cache_paths_print\\registry"
+            } else {
+                r"registry directory:.*/cargo_home_cargo_cache_paths_print/registry"
+            })
+            .unwrap()
+            .is_match(registry)
+        );
 
         let registry_index = iter.next().unwrap();
-        assert!(Regex::new(if cfg!(windows) {
-            r"registry index:.*\\cargo_home_cargo_cache_paths_print\\registry\\index"
-        } else {
-            r"registry index:.*/cargo_home_cargo_cache_paths_print/registry/index"
-        })
-        .unwrap()
-        .is_match(registry_index));
+        assert!(
+            Regex::new(if cfg!(windows) {
+                r"registry index:.*\\cargo_home_cargo_cache_paths_print\\registry\\index"
+            } else {
+                r"registry index:.*/cargo_home_cargo_cache_paths_print/registry/index"
+            })
+            .unwrap()
+            .is_match(registry_index)
+        );
 
         let crate_archives = iter.next().unwrap();
-        assert!(Regex::new(if cfg!(windows) {
-            r"crate source archives:.*\\cargo_home_cargo_cache_paths_print\\registry\\cache"
-        } else {
-            r"crate source archives:.*/cargo_home_cargo_cache_paths_print/registry/cache"
-        })
-        .unwrap()
-        .is_match(crate_archives));
+        assert!(
+            Regex::new(if cfg!(windows) {
+                r"crate source archives:.*\\cargo_home_cargo_cache_paths_print\\registry\\cache"
+            } else {
+                r"crate source archives:.*/cargo_home_cargo_cache_paths_print/registry/cache"
+            })
+            .unwrap()
+            .is_match(crate_archives)
+        );
 
         let crate_sources = iter.next().unwrap();
-        assert!(Regex::new(if cfg!(windows) {
-            r"unpacked crate sources:.*\\cargo_home_cargo_cache_paths_print\\registry\\src"
-        } else {
-            r"unpacked crate sources:.*/cargo_home_cargo_cache_paths_print/registry/src"
-        })
-        .unwrap()
-        .is_match(crate_sources));
+        assert!(
+            Regex::new(if cfg!(windows) {
+                r"unpacked crate sources:.*\\cargo_home_cargo_cache_paths_print\\registry\\src"
+            } else {
+                r"unpacked crate sources:.*/cargo_home_cargo_cache_paths_print/registry/src"
+            })
+            .unwrap()
+            .is_match(crate_sources)
+        );
 
         let bare_repos = iter.next().unwrap();
-        assert!(Regex::new(if cfg!(windows) {
-            r"bare git repos:.*\\cargo_home_cargo_cache_paths_print\\git\\db"
-        } else {
-            r"bare git repos:.*/cargo_home_cargo_cache_paths_print/git/db"
-        })
-        .unwrap()
-        .is_match(bare_repos));
+        assert!(
+            Regex::new(if cfg!(windows) {
+                r"bare git repos:.*\\cargo_home_cargo_cache_paths_print\\git\\db"
+            } else {
+                r"bare git repos:.*/cargo_home_cargo_cache_paths_print/git/db"
+            })
+            .unwrap()
+            .is_match(bare_repos)
+        );
 
         let git_repo_checkouts = iter.next().unwrap();
-        assert!(Regex::new(if cfg!(windows) {
-            r"git repo checkouts.*\\cargo_home_cargo_cache_paths_print\\git\\checkouts"
-        } else {
-            r"git repo checkouts.*/cargo_home_cargo_cache_paths_print/git/checkouts"
-        })
-        .unwrap()
-        .is_match(git_repo_checkouts));
+        assert!(
+            Regex::new(if cfg!(windows) {
+                r"git repo checkouts.*\\cargo_home_cargo_cache_paths_print\\git\\checkouts"
+            } else {
+                r"git repo checkouts.*/cargo_home_cargo_cache_paths_print/git/checkouts"
+            })
+            .unwrap()
+            .is_match(git_repo_checkouts)
+        );
 
         // should be empty now
         let last = iter.next();
@@ -1038,8 +1054,8 @@ mod libtests {
 #[cfg(all(test, feature = "bench"))]
 mod benchmarks {
     use super::*;
-    use crate::test::black_box;
     use crate::test::Bencher;
+    use crate::test::black_box;
     use crate::test_helpers::assert_path_end;
 
     #[allow(non_snake_case)]
@@ -1052,10 +1068,7 @@ mod benchmarks {
         cargo_home.push("cargo_home_bench_new");
         //make sure this worked
         let CH_string = format!("{}", cargo_home.display());
-        assert_path_end(
-            &cargo_home,
-            &["cargo_home_bench_new"],
-        );
+        assert_path_end(&cargo_home, &["cargo_home_bench_new"]);
 
         // create the directory
         if !std::path::PathBuf::from(&CH_string).is_dir() {
@@ -1081,10 +1094,7 @@ mod benchmarks {
         cargo_home.push("cargo_home_bench_print");
         //make sure this worked
         let CH_string = format!("{}", cargo_home.display());
-        assert_path_end(
-            &cargo_home,
-            &["cargo_home_bench_print"],
-        );
+        assert_path_end(&cargo_home, &["cargo_home_bench_print"]);
 
         // create the directory
         if !std::path::PathBuf::from(&CH_string).is_dir() {
